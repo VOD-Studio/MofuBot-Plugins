@@ -1,0 +1,26 @@
+name: 插件问题 / Bug report
+description: 安装、升级或使用插件时出现问题 / Installation, update or runtime problems
+labels: [bug]
+body:
+  - type: input
+    attributes:
+      label: 插件名称和版本 / Plugin and version
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: MofuBot 版本和运行平台 / MofuBot version and platform
+      description: 请注明操作系统和处理器架构，使用容器时写容器内的平台。 / Include OS and CPU architecture inside the container if applicable.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 怎么重现 / Steps to reproduce
+      description: 怎么安装的、发了什么命令、看到了什么、预期是什么？ / Installation method, command, actual and expected results
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 插件日志 / Plugin logs
+      description: 删除凭据、私人链接和真实对话后再贴。 / Remove credentials, private URLs and user conversations first.
+      render: text

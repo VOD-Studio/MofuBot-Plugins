@@ -1,0 +1,14 @@
+name: 插件建议 / Plugin request
+description: 新插件或已有插件的改进 / Suggest a plugin or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: 想解决什么问题 / The problem
+      description: 举一个命令和你期望的回复。 / Give an example command and the expected reply.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 数据来源与使用限制 / Data sources and terms
+      description: 如需联网，请附公开接口文档和使用条件，不要粘贴密钥。 / Link public API docs and terms, not credentials.

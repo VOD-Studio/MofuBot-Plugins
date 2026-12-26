@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全问题 / Security issue
+    url: https://github.com/VOD-Studio/MofuBot-Plugins/security/advisories/new
+    about: 请私下报告，不要在公开 Issue 里提交敏感信息 / Report privately
+  - name: MofuBot 本体或自带插件 / Host or bundled plugin
+    url: https://github.com/VOD-Studio/MofuBot/issues/new/choose
+    about: 聊天窗口、后台和镜像自带插件的问题请提交到主仓库 / Report host and bundled plugin issues in MofuBot
