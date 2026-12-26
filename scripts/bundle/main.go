@@ -1,0 +1,181 @@
+// 构建每个插件的多平台安装包。只把通过原生进程初始化检查的程序放进包里。
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/VOD-Studio/mofubot/sdk/plugin"
+)
+
+var targets = []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"}
+
+func main() {
+	newOnly := flag.Bool("new", false, "只构建尚未发布的版本")
+	flag.Parse()
+	if err := build(*newOnly); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func build(newOnly bool) error {
+	list, err := manifests(newOnly)
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp("", "mofubot-plugins-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	if err := os.MkdirAll("dist", 0o755); err != nil {
+		return err
+	}
+	var sums strings.Builder
+	if len(list) != 0 {
+		for _, platform := range targets {
+			goos, arch, _ := strings.Cut(platform, "/")
+			out := filepath.Join(work, platform)
+			args := []string{"build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", out + string(os.PathSeparator)}
+			for _, m := range list {
+				args = append(args, "./plugins/"+m.ID)
+			}
+			cmd := exec.Command("go", args...)
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+arch)
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("%s: %w", platform, err)
+			}
+		}
+	}
+	native := runtime.GOOS + "/" + runtime.GOARCH
+	if !slices.Contains(targets, native) {
+		return fmt.Errorf("需要在支持的平台验证插件，当前为 %s", native)
+	}
+	for _, m := range list {
+		if err := initialize(filepath.Join(work, native, m.ID), m); err != nil {
+			return fmt.Errorf("%s 初始化：%w", m.ID, err)
+		}
+		name := m.ID + "-" + m.Version + ".zip"
+		file, err := os.Create(filepath.Join("dist", name))
+		if err != nil {
+			return err
+		}
+		hash := sha256.New()
+		err = pack(io.MultiWriter(file, hash), work, m)
+		closeErr := file.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", hash.Sum(nil), name)
+	}
+	fmt.Print(sums.String())
+	return os.WriteFile("dist/SHA256SUMS", []byte(sums.String()), 0o644)
+}
+
+func pack(dst io.Writer, work string, m plugin.Manifest) error {
+	archive := zip.NewWriter(dst)
+	add := func(name, source string, mode os.FileMode) error {
+		f, err := os.Open(source)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := zip.FileHeader{Name: name, Method: zip.Deflate}
+		h.SetMode(mode)
+		w, err := archive.CreateHeader(&h)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(w, f)
+		return err
+	}
+	m.Command = nil
+	m.Platforms = make(map[string][]string, len(targets))
+	for _, target := range targets {
+		name := "plugin-" + strings.ReplaceAll(target, "/", "-")
+		m.Platforms[target] = []string{"./" + name}
+		if err := add(name, filepath.Join(work, target, m.ID), 0o755); err != nil {
+			return err
+		}
+	}
+	if err := add("LICENSE", "LICENSE", 0o644); err != nil {
+		return err
+	}
+	if m.ID == "calendar" || m.ID == "slacking" {
+		if err := add("LICENSE.lunar-go", "internal/dates/LICENSE.lunar-go", 0o644); err != nil {
+			return err
+		}
+	}
+	manifest, err := archive.Create("plugin.json")
+	if err != nil {
+		return err
+	}
+	if err := json.NewEncoder(manifest).Encode(m); err != nil {
+		return err
+	}
+	return archive.Close()
+}
+
+func initialize(program string, m plugin.Manifest) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dataDir, err := os.MkdirTemp("", "plugin-data-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dataDir)
+	cmd := exec.CommandContext(ctx, program)
+	cmd.Dir, cmd.Stderr = dataDir, os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	config := map[string]any{}
+	for _, f := range m.Config {
+		if f.Default != nil {
+			config[f.Key] = f.Default
+		}
+	}
+	params := plugin.InitializeParams{DataDir: dataDir, Protocol: m.Protocol, Config: config}
+	var reply struct {
+		Result plugin.Capabilities
+		Error  json.RawMessage
+	}
+	err = json.NewEncoder(in).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "method": plugin.MethodInitialize, "params": params})
+	if err == nil {
+		err = json.NewDecoder(out).Decode(&reply)
+	}
+	in.Close()
+	waitErr := cmd.Wait()
+	if err != nil {
+		return err
+	}
+	if len(reply.Result.Commands) == 0 || reply.Error != nil {
+		return fmt.Errorf("未提供命令：%s", reply.Error)
+	}
+	return waitErr
+}
