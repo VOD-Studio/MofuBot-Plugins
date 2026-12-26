@@ -1,0 +1,9 @@
+{
+	"id": "weather",
+	"name": "天气",
+	"version": "1.0.0",
+	"description": "查询天气实况、未来三天预报和穿衣建议。Open-Meteo 免费接口仅限非商业用途。",
+	"author": "MofuBot",
+	"protocol": 1,
+	"command": ["./plugin"]
+}

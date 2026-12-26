@@ -1,0 +1,18 @@
+{
+  "id": "slacking",
+  "name": "摸鱼日历",
+  "description": "查看下班、周末和节假日倒计时，区分休息日与调休补班。",
+  "version": "1.0.0",
+  "author": "MofuBot",
+  "protocol": 1,
+  "command": ["./plugin"],
+  "config": [
+    {
+      "key": "off_time",
+      "label": "下班时间",
+      "type": "text",
+      "help": "北京时间，使用 24 小时制 HH:MM，例如 18:00。",
+      "default": "18:00"
+    }
+  ]
+}

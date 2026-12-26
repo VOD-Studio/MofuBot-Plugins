@@ -1,0 +1,9 @@
+{
+  "id": "calendar",
+  "name": "万年历",
+  "description": "查询农历、节气、节日、调休和日期倒计时。",
+  "version": "1.0.0",
+  "author": "MofuBot",
+  "protocol": 1,
+  "command": ["./plugin"]
+}
