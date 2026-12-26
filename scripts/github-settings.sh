@@ -28,7 +28,7 @@ gh api -X PATCH "$repo" --silent --input - <<'JSON'
 JSON
 gh api -X PUT "$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false --silent
 gh api -X PUT "$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=all_external_contributors --silent
-for setting in private-vulnerability-reporting vulnerability-alerts automated-security-fixes; do
+for setting in private-vulnerability-reporting vulnerability-alerts automated-security-fixes immutable-releases; do
     gh api -X PUT "$repo/$setting" --silent
 done
 gh api "$repo/pages" --silent 2>/dev/null || gh api -X POST "$repo/pages" -f build_type=workflow --silent

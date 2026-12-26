@@ -55,4 +55,4 @@ make ci       # 检查代码和测试，只打包未发布版本，预览中也�
 
 合并后由 GitHub Actions 从已验证的产物创建 `<id>/v<版本>` 的 Release 草稿，核对 GitHub 收到的 SHA-256 后发布。所有上架版本都有可用安装包时，才将完整目录发布到 GitHub Pages。发布中断可重跑原工作流，不要移动标签或替换已发布的包。
 
-管理员可以运行 `sh scripts/github-settings.sh` 恢复分支和发布标签保护、合并方式、Actions 权限与安全扫描。脚本仅用于本仓库。
+管理员可以运行 `sh scripts/github-settings.sh` 恢复分支和发布标签保护、合并方式、Actions 权限与安全扫描。脚本仅用于本仓库。GitHub 的不可变发布只保护启用后新发布的版本，不追溯首批 1.0.0 安装包。发现问题请发新版本，不替换历史附件。
