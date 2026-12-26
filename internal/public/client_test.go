@@ -20,6 +20,28 @@ func TestOnlyPublicConnections(t *testing.T) {
 	}
 }
 
+func TestOnlyFixedAPIsCanUseProxy(t *testing.T) {
+	for _, host := range []string{"api.bgm.tv.invalid", "api.bgm.tv.", "bgm.tv", "192.168.0.1", "localhost"} {
+		if fixedAPI(host) {
+			t.Errorf("不应委托代理解析 %q", host)
+		}
+	}
+	req, err := http.NewRequest(http.MethodGet, "https://api.bgm.tv/calendar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fixedAPI(req.URL.Hostname()) {
+		t.Fatal("放送表未使用固定来源")
+	}
+	next, err := http.NewRequest(http.MethodGet, "https://localhost/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proxied.CheckRedirect(next, []*http.Request{req}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("代理不应跟随来源跳转到 %s", next.URL)
+	}
+}
+
 func TestRedirectConstraints(t *testing.T) {
 	for _, target := range []string{"http://example.org", "https://u:secret@example.org/", "https://example.org:8443"} {
 		if _, err := Get(t.Context(), target, 10); !errors.Is(err, errPrivate) {

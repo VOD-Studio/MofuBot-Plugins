@@ -29,6 +29,8 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 | [摸鱼日历](plugins/slacking) | `/摸鱼`、`/slacking` | 离线计算下班、周末和假期倒计时。下班时间默认 18:00，可在后台调整 |
 | [每日一言](plugins/hitokoto) | `/一言`、`/hitokoto` | 本地短句，北京时间零点换一句。可用竖线分隔自定义内容 |
 
+天气、汇率、番剧和热榜的固定接口遵循 MofuBot 进程的 `HTTPS_PROXY` 和 `NO_PROXY`。订阅源地址可由管理员填写，因此只允许直连，初次连接和重定向都会检查目标是否为公网地址。
+
 日历与摸鱼日历使用 [lunar-go](https://github.com/6tail/lunar-go)，目前中国大陆调休数据覆盖 2002–2027 年。节假日安排以正式公告为准。
 
 订阅默认提供 Go 博客和 GitHub 更新日志。要更换，编辑「订阅源白名单」，最多 12 个名称不重复的公开 HTTPS 地址。不要填写含私人令牌的地址，列表对获准使用插件的人开放。例如：

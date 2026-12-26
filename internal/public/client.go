@@ -71,14 +71,52 @@ var client = &http.Client{
 	},
 }
 
+// 代理负责解析目标地址，本地无法再校验目标 IP。只给代码中固定的 API
+// 使用代理，并禁止它们借重定向换目标。订阅源始终走逐次校验 IP 的直连。
+var proxied = &http.Client{
+	Timeout: client.Timeout,
+	Transport: &http.Transport{
+		Proxy:                  http.ProxyFromEnvironment,
+		DialContext:            (&net.Dialer{Timeout: 6 * time.Second}).DialContext,
+		ForceAttemptHTTP2:      true,
+		IdleConnTimeout:        30 * time.Second,
+		TLSHandshakeTimeout:    6 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func fixedAPI(host string) bool {
+	switch host {
+	case "api.bgm.tv", "api.frankfurter.dev", "geocoding-api.open-meteo.com", "api.open-meteo.com",
+		"hacker-news.firebaseio.com", "wikimedia.org":
+		return true
+	}
+	return false
+}
+
 // Get 不把可能含查询内容或凭据的 URL 交给模型或聊天用户。
 func Get(ctx context.Context, address string, limit int64) ([]byte, error) {
+	return get(ctx, address, limit, false)
+}
+
+func get(ctx context.Context, address string, limit int64, api bool) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil || checkURL(req.URL) != nil {
 		return nil, errPrivate
 	}
 	req.Header.Set("User-Agent", "VOD-Studio/MofuBot-Plugins/1.0 (https://github.com/VOD-Studio/MofuBot-Plugins)")
-	resp, err := client.Do(req)
+	c := client
+	if api && fixedAPI(req.URL.Hostname()) {
+		proxy, err := http.ProxyFromEnvironment(req)
+		if err != nil {
+			return nil, errors.New("HTTPS 代理配置不正确")
+		}
+		if proxy != nil {
+			c = proxied
+		}
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -103,7 +141,7 @@ func Get(ctx context.Context, address string, limit int64) ([]byte, error) {
 }
 
 func JSON(ctx context.Context, address string, dst any) error {
-	data, err := Get(ctx, address, 4<<20)
+	data, err := get(ctx, address, 4<<20, true)
 	if err != nil {
 		return err
 	}
