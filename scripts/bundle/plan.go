@@ -54,6 +54,9 @@ func checkText(root string, m plugin.Manifest) error {
 	if m.Icon == "" || m.Network == nil {
 		return errors.New("请写明 icon 和 network，不联网时 network 写 []")
 	}
+	if err := checkPages(m); err != nil {
+		return err
+	}
 	for _, lang := range languages {
 		if text := m.Locales[lang]; text.Name == "" || text.Description == "" {
 			return fmt.Errorf("缺少 %s 的名称或说明", lang)
@@ -72,6 +75,9 @@ func checkText(root string, m plugin.Manifest) error {
 	if err := json.Unmarshal(data, &notes); err != nil {
 		return fmt.Errorf("notes.json：%w", err)
 	}
+	if notes[m.Version]["min_mofubot"] != m.MinMofuBot {
+		return errors.New("notes.json 中当前版本的 min_mofubot 与 plugin.json 不一致")
+	}
 	for _, lang := range append([]string{"en"}, languages...) {
 		if notes[m.Version][lang] == "" {
 			return fmt.Errorf("notes.json 缺少 %s 的 %s 更新说明", m.Version, lang)
@@ -80,8 +86,11 @@ func checkText(root string, m plugin.Manifest) error {
 	return nil
 }
 
-// checkCapabilities 检查程序真正提供的命令和工具，并与提交的 capabilities.json 核对。
-func checkCapabilities(id string, c plugin.Capabilities) error {
+// 页面由清单声明，其余能力由运行中的插件提供。聊天命令不是必选项。
+func checkCapabilities(m plugin.Manifest, c plugin.Capabilities) error {
+	if len(c.Commands)+len(c.Hooks)+len(c.Tools)+len(c.Models)+len(m.Pages) == 0 {
+		return errors.New("插件没有提供任何能力")
+	}
 	if err := checkCommands(c.Commands); err != nil {
 		return err
 	}
@@ -97,7 +106,7 @@ func checkCapabilities(id string, c plugin.Capabilities) error {
 			}
 		}
 	}
-	written, err := os.ReadFile(filepath.Join("plugins", id, "capabilities.json"))
+	written, err := os.ReadFile(filepath.Join("plugins", m.ID, "capabilities.json"))
 	if err != nil {
 		return err
 	}
@@ -121,9 +130,6 @@ func formatCapabilities(c plugin.Capabilities) ([]byte, error) {
 }
 
 func checkCommands(commands []plugin.CommandInfo) error {
-	if len(commands) == 0 {
-		return errors.New("插件未提供命令")
-	}
 	seen := make(map[string]bool, len(commands))
 	for _, cmd := range commands {
 		for _, name := range append([]string{cmd.Name}, cmd.Aliases...) {

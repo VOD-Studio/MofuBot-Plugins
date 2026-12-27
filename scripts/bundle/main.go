@@ -97,7 +97,7 @@ func build(newOnly bool) error {
 		if err != nil {
 			return fmt.Errorf("%s 初始化：%w", m.ID, err)
 		}
-		if err := checkCapabilities(m.ID, c); err != nil {
+		if err := checkCapabilities(m, c); err != nil {
 			return fmt.Errorf("%s：%w", m.ID, err)
 		}
 		name := m.ID + "-" + m.Version + ".zip"
@@ -200,24 +200,17 @@ func initialize(program string, m plugin.Manifest) (c plugin.Capabilities, err e
 		}
 	}
 	params := plugin.InitializeParams{DataDir: dataDir, Protocol: m.Protocol, Config: config}
-	var reply struct {
-		Result plugin.Capabilities
-		Error  json.RawMessage
-	}
-	err = json.NewEncoder(in).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "method": plugin.MethodInitialize, "params": params})
-	if err == nil {
-		err = json.NewDecoder(out).Decode(&reply)
+	session := probe{send: json.NewEncoder(in), receive: json.NewDecoder(out)}
+	if err = session.call(plugin.MethodInitialize, params, &c); err == nil {
+		err = session.openPages(m.Pages)
 	}
 	in.Close()
+	if err != nil {
+		cancel()
+	}
 	waitErr := cmd.Wait()
 	if err != nil {
 		return c, err
 	}
-	if reply.Error != nil {
-		return c, fmt.Errorf("初始化失败：%s", reply.Error)
-	}
-	if waitErr != nil {
-		return c, waitErr
-	}
-	return reply.Result, nil
+	return c, waitErr
 }

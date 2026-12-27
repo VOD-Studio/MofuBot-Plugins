@@ -101,7 +101,9 @@ for manifest in plugins/*/plugin.json; do
         def offer($v; $day; $digest): {
             version: $v, date: $day,
             download: "\($base)/releases/download/\($id)%2Fv\($v)/\($id)-\($v).zip", sha256: $digest
-        } + ($notes[0][$v] // {} | if .en then {notes: .en, notes_locales: del(.en)} else {} end);
+        } + ($notes[0][$v] // {} |
+            (if .en then {notes: .en, notes_locales: {zh, ja}} else {} end) +
+            (if .min_mofubot then {min_mofubot} else {} end));
         offer($version; $date; $sum) as $current |
         [$releases[0][] | select(.immutable == true and .draft == false and (.tag_name | startswith($id + "/v"))) |
             (.tag_name | ltrimstr($id + "/v")) as $v | select($v != $version) |
@@ -110,6 +112,8 @@ for manifest in plugins/*/plugin.json; do
         {id, name, version, description, locales, icon, author, homepage: "\($base)/tree/\($id)/v\($version)/plugins/\($id)",
             network, capabilities: $capabilities[0], download: $current.download, sha256: $sum,
             versions: ([$current] + ($history | sort_by(.version | split(".") | map(tonumber)) | reverse))}
+        + (if .pages then {pages} else {} end)
+        + (if .min_mofubot then {min_mofubot} else {} end)
     ' "$manifest" >> "$work/offers.jsonl"
 done
 if [[ $mode != --preview ]]; then test -s "$work/offers.jsonl"; fi
