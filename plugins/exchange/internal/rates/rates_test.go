@@ -1,4 +1,4 @@
-package main
+package rates
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestConvertReferenceRateWithoutFloatRounding(t *testing.T) {
-	p := newPlugin(func(_ context.Context, address string, dst any) error {
+	p := New(func(_ context.Context, address string, dst any) error {
 		if address != "https://api.frankfurter.dev/v2/rate/USD/CNY" {
 			t.Fatalf("unexpected rate request: %s", address)
 		}
@@ -41,7 +41,7 @@ func TestConvertReferenceRateWithoutFloatRounding(t *testing.T) {
 }
 
 func TestConvertTinyPositiveAmountIsNotDisplayedAsZero(t *testing.T) {
-	p := newPlugin(func(_ context.Context, _ string, dst any) error {
+	p := New(func(_ context.Context, _ string, dst any) error {
 		return json.Unmarshal([]byte(`{"base":"JPY","quote":"USD","date":"2026-12-24","rate":6.4e-3}`), dst)
 	})
 	result, err := p.Tools[0].Run(t.Context(), json.RawMessage(`{"amount":"0.00000001","from":"JPY","to":"USD"}`), plugin.Scope{})
@@ -51,7 +51,7 @@ func TestConvertTinyPositiveAmountIsNotDisplayedAsZero(t *testing.T) {
 }
 
 func TestRejectInvalidExchangeInputBeforeNetwork(t *testing.T) {
-	p := newPlugin(func(context.Context, string, any) error {
+	p := New(func(context.Context, string, any) error {
 		t.Fatal("provider called for invalid input")
 		return nil
 	})
@@ -76,7 +76,7 @@ func TestRejectUnusableReferenceQuote(t *testing.T) {
 		`{"base":"USD","quote":"CNY","date":"2026-12-24","rate":1e999999999}`,
 		`{"base":"USD","quote":"CNY","date":"2026-12-24","rate":1e-999999999}`,
 	} {
-		p := newPlugin(func(_ context.Context, _ string, dst any) error {
+		p := New(func(_ context.Context, _ string, dst any) error {
 			return json.Unmarshal([]byte(response), dst)
 		})
 		result, err := p.Commands[0].Run(t.Context(), "100 USD CNY", plugin.Scope{})

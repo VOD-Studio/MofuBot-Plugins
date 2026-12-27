@@ -4,7 +4,7 @@
 
 # MofuBot 官方插件
 
-给聊天室添一份放送表，查查明天的天气，或者让莫芙算算还有多久下班。
+查看本周放送表，记下自己看到第几集，或看看关注的 B 站 UP 主发了什么。
 
 [![CI](https://github.com/VOD-Studio/MofuBot-Plugins/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VOD-Studio/MofuBot-Plugins/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/github/license/VOD-Studio/MofuBot-Plugins)](LICENSE)
@@ -21,7 +21,7 @@
 
 1. 打开 **能力 → 插件 → 插件市场**，点 **填入官方目录**，再点 **保存目录**。
 2. 找到想用的插件，点 **安装**。安装后默认停用，选好允许使用的人和聊天室，再启用。
-3. 例如装了「万年历」，在允许的聊天室里发 `/日历 2027-02-06`，就能查这一天的农历和节日。直接发命令不调用模型。
+3. 例如装了「万年历」，在允许的聊天室里发 `/calendar 2027-02-06`，就能查这一天的农历和节日。直接发命令不调用模型。
 
 如果没有「填入官方目录」按钮，把下面的地址单独占一行，粘贴到「更多插件目录」并保存：
 
@@ -33,20 +33,38 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 ## 插件列表
 
-除了发命令，也可以直接问莫芙「这周三播什么番？」。模型能调用相应的只读工具，前提是你已经安装并启用了插件。
+从 **2.0.0** 开始，官方扩展只注册英文命令，旧的中文命令别名已移除。表中列出了对应的新用法。仍可以用中文直接问莫芙「这周三播什么番？」或让它记下自己的观看进度。
 
 | 插件 | 在聊天里试试 | 能查到什么 |
 | --- | --- | --- |
-| [天气](plugins/weather) | `/天气 杭州，浙江` | 当地实况估算、未来三天预报和穿衣建议。免费接口仅限非商业用途 |
-| [今日番剧](plugins/bangumi) | `/番剧 周三` | [Bangumi](https://bgm.tv/calendar) 的周播安排，不是各平台的上架时间 |
-| [热榜](plugins/trending) | `/热榜 hn`、`/热榜 wiki` | [Hacker News](https://news.ycombinator.com/) 热门帖子或[中文维基百科](https://zh.wikipedia.org/) 浏览榜，各取前五条 |
-| [订阅](plugins/rss) | `/订阅`、`/订阅 Go 博客` | 列出管理员设好的 RSS / Atom 来源，按名称读最近五篇，不主动推送 |
-| [汇率](plugins/exchange) | `/汇率 100 USD CNY` | 按 [Frankfurter](https://frankfurter.dev/) 最新可用日期的参考价换算，不含手续费 |
-| [万年历](plugins/calendar) | `/日历`、`/日历 2027-02-06` | 农历、节气、节日、调休和日期差，离线可用 |
-| [摸鱼日历](plugins/slacking) | `/摸鱼` | 离下班、周末和假期还有多久。默认 18:00 下班，可以改，离线可用 |
-| [每日一言](plugins/hitokoto) | `/一言` | 每天零点换一句。可在后台用竖线 `\|` 分隔自己的句子，离线可用 |
+| [追番助手](#追番助手) | `/bangumi wed`、`/watchlist`、`/bili 946974` | 原「今日番剧」，一次安装即可查看番剧放送表、管理我的追番和关注 B 站动态 |
+| [天气](plugins/weather) | `/weather 杭州，浙江` | 当地实况估算、未来三天预报和穿衣建议。免费接口仅限非商业用途 |
+| [热榜](plugins/trending) | `/trending hn`、`/trending wiki` | [Hacker News](https://news.ycombinator.com/) 热门帖子或[中文维基百科](https://zh.wikipedia.org/) 浏览榜，各取前五条 |
+| [订阅](plugins/rss) | `/rss`、`/rss Go 博客` | 列出管理员设好的 RSS / Atom 来源，按名称读最近五篇，不主动推送 |
+| [汇率](plugins/exchange) | `/exchange 100 USD CNY` | 按 [Frankfurter](https://frankfurter.dev/) 最新可用日期的参考价换算，不含手续费 |
+| [万年历](plugins/calendar) | `/calendar`、`/calendar 2027-02-06` | 农历、节气、节日、调休和日期差，离线可用 |
+| [摸鱼日历](plugins/slacking) | `/slacking` | 离下班、周末和假期还有多久。默认 18:00 下班，可以改，离线可用 |
+| [每日一言](plugins/hitokoto) | `/hitokoto` | 每天零点换一句。可在后台用竖线 `\|` 分隔自己的句子，离线可用 |
 
 想装签到、投票、抽奖或百宝箱？它们[随主程序镜像提供](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件)，在插件市场里直接安装就行。
+
+## 追番助手
+
+已经装过「今日番剧」的用户直接更新 [bangumi](plugins/bangumi)，不需要再装其他插件。个人记录按网站和说话人保存在本机，不修改 Bangumi 或 B 站账号。群内查询的结果所有成员都能看到。
+
+| 想做什么 | 命令 |
+| --- | --- |
+| 查看[放送计划](https://bgm.tv/calendar) | `/bangumi` 默认今天；可用 `today`、`tomorrow`、`yesterday`、`mon` 到 `sun` 或 `week`。例如 `/bangumi week 2` 看第二页。日期按北京时间，计划不代表平台已上线 |
+| 找番、加入追番 | `/bangumi_search 葬送的芙莉莲`，再发 `/follow_anime #400602`。也可用 `/follow_anime 片名`，同名时按提示选择 ID |
+| 记录进度 | `/watch_progress #400602 8` 记为已看 8 集；只有一部在追时可省略 ID。`/watch_detail #400602` 查看后续正片排期 |
+| 看个人列表 | `/watchlist`，可加 `watching`、`paused`、`finished`、`dropped` 和页码。每人最多保存 100 部 |
+| 只查在追番剧的放送日 | `/watch_calendar` 默认本周，也可以用 `/watch_calendar today`、`/watch_calendar fri` |
+| 管理状态 | `/watch_pause #400602` 暂停，`/watch_resume #400602` 继续，`/watch_finish #400602` 看完，`/watch_drop #400602` 弃番保留记录，`/watch_remove #400602` 删除记录 |
+| 看 UP 主的近期公开动态 | `/bili 946974`，按发布时间显示最近五条 |
+| 在插件内关注 UP 主 | `/bili_follow 946974`、`/bili_list`、`/bili_unfollow 946974`。每人最多关注 8 位，首次关注不把历史动态当作新增 |
+| 查看新增动态 | `/bili_updates` 查全部关注，或 `/bili_updates 946974` 查一位。每位每次最多显示 3 条并标为已读，重复查询可继续看。只检查来源近期可见的内容，间隔过长可能错过更新，不主动推送 |
+
+搜索和追番会把关键词或条目 ID 发给 Bangumi；查看分集时还会发送已看集数作为偏移量。B 站动态只直连公开 HTTPS 接口，发送 UP 主 UID，不使用登录凭据。匿名访问可能被限流；管理员可选填受信任的公网 `rsshub_base_url`，改为向该实例请求 `/bilibili/user/dynamic/<UID>`。仅使用有权访问的公开数据源，不在地址里放密钥。两种动态来源均不走代理。
 
 ## 配置和数据来源
 
@@ -65,7 +83,7 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 ]
 ```
 
-保存后在聊天里发 `/订阅 Go 博客`。
+保存后在聊天里发 `/rss Go 博客`。
 
 </details>
 

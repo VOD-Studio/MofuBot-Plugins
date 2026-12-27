@@ -1,4 +1,4 @@
-package main
+package forecast
 
 import (
 	"context"
@@ -51,7 +51,7 @@ func parseLocation(input string) (locationQuery, error) {
 	if idText, ok := strings.CutPrefix(input, "#"); ok {
 		id, err := strconv.ParseUint(idText, 10, 31)
 		if err != nil || id == 0 {
-			return query, errors.New("地点编号无效，请使用候选列表中的编号，例如 /天气 #1816670。")
+			return query, errors.New("地点编号无效，请使用候选列表中的编号，例如 /weather #1816670。")
 		}
 		query.id = int32(id)
 		return query, nil
@@ -160,9 +160,9 @@ func safePlaceName(value string) string {
 
 func formatCandidates(places []place) string {
 	var out strings.Builder
-	out.WriteString("找到多个地点，请加上省州或国家（例如 /天气 巴黎，法国），或用下面的地点编号查询：\n")
+	out.WriteString("找到多个地点，请加上省州或国家（例如 /weather 巴黎，法国），或用下面的地点编号查询：\n")
 	for _, p := range places {
-		fmt.Fprintf(&out, "- /天气 #%d：%s（%.2f°, %.2f°）\n", p.ID, p.label(), *p.Latitude, *p.Longitude)
+		fmt.Fprintf(&out, "- /weather #%d：%s（%.2f°, %.2f°）\n", p.ID, p.label(), *p.Latitude, *p.Longitude)
 	}
 	out.WriteString("\n" + placeSource + freeAPINote)
 	return out.String()

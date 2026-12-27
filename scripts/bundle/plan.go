@@ -15,7 +15,51 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 )
 
-var validID = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+var (
+	validID     = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+	commandName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+)
+
+func checkLayout(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var main, internal bool
+	for _, entry := range entries {
+		name := entry.Name()
+		switch {
+		case name == "internal" && entry.IsDir():
+			internal = true
+		case name == "main.go" && !entry.IsDir():
+			main = true
+		case name == "go.mod":
+			return fmt.Errorf("%s 请复用仓库根目录的 go.mod", root)
+		case strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go"):
+			return fmt.Errorf("%s 请移入插件的 internal/ 业务包", filepath.Join(root, name))
+		}
+	}
+	if !main || !internal {
+		return fmt.Errorf("%s 需要 main.go 入口和 internal/ 业务包", root)
+	}
+	return nil
+}
+
+func checkCommands(commands []plugin.CommandInfo) error {
+	if len(commands) == 0 {
+		return errors.New("插件未提供命令")
+	}
+	seen := make(map[string]bool, len(commands))
+	for _, cmd := range commands {
+		for _, name := range append([]string{cmd.Name}, cmd.Aliases...) {
+			if !commandName.MatchString(name) || seen[name] {
+				return fmt.Errorf("命令或别名 %q 不符合英文命名规范或已重复", name)
+			}
+			seen[name] = true
+		}
+	}
+	return nil
+}
 
 func version(text string) ([3]int, error) {
 	var parts [3]int
@@ -43,7 +87,11 @@ func manifests(newOnly bool) ([]plugin.Manifest, error) {
 		if !dir.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join("plugins", dir.Name(), "plugin.json"))
+		root := filepath.Join("plugins", dir.Name())
+		if err := checkLayout(root); err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(filepath.Join(root, "plugin.json"))
 		if err != nil {
 			return nil, err
 		}

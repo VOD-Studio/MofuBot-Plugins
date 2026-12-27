@@ -33,12 +33,12 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 ## Plugins
 
-You can also ask in plain language if your model supports tools. Each enabled plugin exposes a read-only tool. Plugin messages and some arguments are in Chinese.
+As of **2.0.0**, official extensions only register English slash commands. Chinese command aliases were removed. You can still ask in plain language if your model supports tools. Replies are in Chinese.
 
 | Plugin | Try it | What you get |
 | --- | --- | --- |
 | [Weather](plugins/weather) | `/weather Tokyo` | Current estimates, a three-day forecast and clothing suggestions. The free API is for non-commercial use only. |
-| [Anime schedule](plugins/bangumi) | `/bangumi` | [Bangumi](https://bgm.tv/calendar)’s weekly schedule, not regional streaming availability. |
+| [Anime tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress and public Bilibili posts in a single plugin. |
 | [Trending](plugins/trending) | `/trending hn` or `/trending wiki` | Up to five stories from [Hacker News](https://news.ycombinator.com/) or popular pages on [Chinese Wikipedia](https://zh.wikipedia.org/). |
 | [Feeds](plugins/rss) | `/rss` or `/rss Go 博客` | List approved RSS and Atom feeds or read the five latest entries. No push notifications. |
 | [Exchange rates](plugins/exchange) | `/exchange 100 USD CNY` | [Frankfurter](https://frankfurter.dev/) reference rates with the effective date, excluding fees. |
@@ -47,6 +47,17 @@ You can also ask in plain language if your model supports tools. Each enabled pl
 | [Daily quote](plugins/hitokoto) | `/hitokoto` | A new line at midnight. Separate custom entries with `\|`. Works offline. |
 
 Check-ins, polls, raffles and the toolbox are [bundled with MofuBot](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件). Install them directly in the market without adding this list.
+
+## Anime tracker
+
+Update the existing [bangumi](plugins/bangumi) plugin. Personal records are local to the site and speaker. They do not change accounts on either platform. Replies in a room are public.
+
+- `/bangumi` defaults to today in Beijing. Use `today`, `tomorrow`, `yesterday`, `mon` through `sun` or `week`, optionally followed by a page number. `/bangumi week 2` shows page two. A scheduled broadcast does not guarantee availability.
+- `/bangumi_search Cowboy Bebop` finds anime IDs. Use `/follow_anime #400602` or an exact title to start tracking. `/watch_progress #400602 8` records eight episodes watched. `/watch_detail #400602` shows upcoming episodes in sequence.
+- `/watchlist` takes an optional filter (`watching`, `paused`, `finished`, `dropped`) and page. `/watch_calendar` defaults to the week; `/watch_calendar today` filters by day. Keep up to 100 shows. Use `/watch_pause`, `/watch_resume`, `/watch_finish`, `/watch_drop` (retain progress) or `/watch_remove` (delete), followed by the ID.
+- `/bili 946974` shows up to five recent posts. `/bili_follow 946974` starts tracking without replaying past posts. Use `/bili_list` or `/bili_unfollow 946974` to manage up to eight creators. `/bili_updates [UID]` checks for new posts and marks up to three displayed posts per creator as read. Repeat to read pending posts. There are no push notifications; older posts may leave the source feed between checks.
+
+Search terms and subject IDs go to Bangumi. Episode lookup also sends the number watched as an offset. Bilibili receives the public creator UID without login credentials and may rate-limit anonymous access. An administrator may instead set `rsshub_base_url` to a trusted public HTTPS instance serving `/bilibili/user/dynamic/<UID>`. Use only authorized public sources, without credentials in the URL. Both Bilibili modes use direct connections without a proxy.
 
 ## Configuration and data
 

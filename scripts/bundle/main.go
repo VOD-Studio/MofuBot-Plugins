@@ -205,8 +205,11 @@ func initialize(program string, m plugin.Manifest) error {
 	if err != nil {
 		return err
 	}
-	if len(reply.Result.Commands) == 0 || reply.Error != nil {
-		return fmt.Errorf("未提供命令：%s", reply.Error)
+	if reply.Error != nil {
+		return fmt.Errorf("初始化失败：%s", reply.Error)
 	}
-	return waitErr
+	if waitErr != nil {
+		return waitErr
+	}
+	return checkCommands(reply.Result.Commands)
 }

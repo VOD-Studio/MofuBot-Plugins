@@ -1,9 +1,17 @@
 {
   "id": "bangumi",
-  "name": "今日番剧",
-  "description": "查询 Bangumi 官方放送表，支持今日或指定星期。",
-  "version": "1.0.2",
+  "name": "追番助手",
+  "description": "查看番剧放送表，管理我的追番与观看进度，按需查看 B 站 UP 主的新动态。",
+  "version": "2.0.0",
   "author": "MofuBot",
   "protocol": 1,
-  "command": ["./plugin"]
+  "command": ["./plugin"],
+  "config": [
+    {
+      "key": "rsshub_base_url",
+      "label": "B 站动态 RSSHub 地址（可选）",
+      "type": "text",
+      "help": "留空直连 B 站公开接口。也可以填受信任的公网 HTTPS RSSHub 实例根地址，改由该实例查询公开动态。会发送 UP 主 UID，不要填写凭据。"
+    }
+  ]
 }
