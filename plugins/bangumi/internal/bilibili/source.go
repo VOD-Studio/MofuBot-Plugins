@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"slices"
@@ -100,7 +101,33 @@ func configuredSource(value any) (dynamicSource, error) {
 	return dynamicSource{rssPrefix: base.String()}, nil
 }
 
-func (w *watcher) fetch(ctx context.Context, uid string) ([]dynamic, error) {
+func (w *Watcher) UsesRSSHub() bool {
+	source := w.source.Load()
+	return source != nil && source.rssPrefix != ""
+}
+
+type PostStatus int
+
+const (
+	Available PostStatus = iota
+	Restricted
+	Unavailable
+)
+
+// CheckPosts uses the same source as /bili, never a UID from someone's follows.
+func (w *Watcher) CheckPosts(ctx context.Context) PostStatus {
+	_, err := w.fetch(ctx, "946974")
+	switch {
+	case errors.Is(err, errRisk):
+		return Restricted
+	case err != nil:
+		return Unavailable
+	default:
+		return Available
+	}
+}
+
+func (w *Watcher) fetch(ctx context.Context, uid string) ([]dynamic, error) {
 	source := w.source.Load()
 	if source == nil {
 		return nil, errors.New("B 站动态插件尚未初始化")
@@ -130,7 +157,7 @@ func (w *watcher) fetch(ctx context.Context, uid string) ([]dynamic, error) {
 	}
 	items, err := parseBili(data, uid)
 	if errors.Is(err, errRisk) {
-		return nil, errors.New("B 站暂时限制了匿名访问，请稍后再试，或请管理员配置公开 RSSHub 动态源")
+		return nil, fmt.Errorf("%w，请稍后再试，或请管理员配置公开 RSSHub 动态源", errRisk)
 	}
 	if err != nil {
 		return nil, errors.New("B 站未返回有效动态，请核对 UID、稍后再试，或请管理员配置 RSSHub")

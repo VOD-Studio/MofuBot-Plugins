@@ -1,7 +1,8 @@
 {
   "id": "bangumi",
   "name": "Anime Tracker",
-  "version": "2.0.1",
+  "version": "2.1.0",
+  "min_mofubot": "0.2.16",
   "description": "Anime broadcast schedules, your own watchlist and progress, and posts by Bilibili creators.",
   "locales": {
     "zh": {
@@ -14,6 +15,17 @@
     }
   },
   "icon": "eye",
+  "pages": [
+    {
+      "id": "schedule",
+      "title": "Anime schedule",
+      "locales": {
+        "zh": "番剧放送表",
+        "ja": "アニメ放送予定"
+      },
+      "icon": "eye"
+    }
+  ],
   "author": "MofuBot",
   "network": [
     "api.bgm.tv",

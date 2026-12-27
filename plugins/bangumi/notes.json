@@ -1,4 +1,10 @@
 {
+  "2.1.0": {
+    "min_mofubot": "0.2.16",
+    "en": "Browse the schedule and check sources in the admin panel. /bangumi falls back to Bilibili when Bangumi is unavailable. /bili shows examples.",
+    "zh": "后台可以查放送表和检测数据源。Bangumi 不可用时 /bangumi 改查 B 站排期，/bili 不带参数时显示用法。",
+    "ja": "管理画面で放送予定を確認し、接続をテストできます。Bangumi が使えない場合は Bilibili の予定を表示し、/bili だけで使い方を確認できます。"
+  },
   "2.0.1": {
     "en": "Name, commands and settings in English, Chinese and Japanese",
     "zh": "名称、命令和设置有了英文、中文和日文",

@@ -132,7 +132,7 @@ func (t *tracker) detail(ctx context.Context, key string, scope plugin.Scope) (p
 		Data []episodeInfo `json:"data"`
 	}
 	url := fmt.Sprintf("%s/v0/episodes?subject_id=%d&type=0&limit=3&offset=%d", bangumiAPI, show.ID, show.Watched)
-	if err := fetchBangumiJSON(ctx, url, &episodes, errors.New("无法获取分集排期")); err != nil {
+	if err := fetchJSON(ctx, url, &episodes, errors.New("无法获取分集排期")); err != nil {
 		out.WriteString("\n暂时无法获取分集排期，以上为本地记录。")
 		return plugin.Result{Text: out.String()}, nil
 	}

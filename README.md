@@ -52,6 +52,8 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 已经装过「今日番剧」的用户直接更新 [bangumi](plugins/bangumi)，不需要再装其他插件。个人记录按网站和说话人保存在本机，不修改 Bangumi 或 B 站账号。群内查询的结果所有成员都能看到。
 
+**后台放送表**：追番助手 2.1.0 需要 MofuBot 0.2.16 或更新版本。启用后在侧栏「插件带来的页面 → 番剧放送表」（手机在「更多」）点「检测并更新周表」，即可切换星期。检测会访问 Bangumi 和 B 站排期，并用示例 UID `946974` 检查当前动态源（B 站或配置的 RSSHub）。页面显示上次检测的时间和结果，不读取个人追番、关注或未读记录。仅打开页面或切换星期不联网。
+
 | 想做什么 | 命令 |
 | --- | --- |
 | 查看[放送计划](https://bgm.tv/calendar) | `/bangumi` 默认今天；可用 `today`、`tomorrow`、`yesterday`、`mon` 到 `sun` 或 `week`。例如 `/bangumi week 2` 看第二页。日期按北京时间，计划不代表平台已上线 |
@@ -60,9 +62,11 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 | 看个人列表 | `/watchlist`，可加 `watching`、`paused`、`finished`、`dropped` 和页码。每人最多保存 100 部 |
 | 只查在追番剧的放送日 | `/watch_calendar` 默认本周，也可以用 `/watch_calendar today`、`/watch_calendar fri` |
 | 管理状态 | `/watch_pause #400602` 暂停，`/watch_resume #400602` 继续，`/watch_finish #400602` 看完，`/watch_drop #400602` 弃番保留记录，`/watch_remove #400602` 删除记录 |
-| 看 UP 主的近期公开动态 | `/bili 946974`，按发布时间显示最近五条 |
+| 看 UP 主的近期公开动态 | `/bili` 看用法，`/bili 946974` 按发布时间显示最近五条 |
 | 在插件内关注 UP 主 | `/bili_follow 946974`、`/bili_list`、`/bili_unfollow 946974`。每人最多关注 8 位，首次关注不把历史动态当作新增 |
 | 查看新增动态 | `/bili_updates` 查全部关注，或 `/bili_updates 946974` 查一位。每位每次最多显示 3 条并标为已读，重复查询可继续看。只检查来源近期可见的内容，间隔过长可能错过更新，不主动推送 |
+
+Bangumi 无法访问时，`/bangumi` 会注明原因，改为直连 B 站的公开番剧和国创时间表。它只涵盖 B 站排期，不提供 Bangumi 条目 ID，也不用于匹配个人追番。若需恢复完整周表和搜索，请在运行 MofuBot 的机器或容器内检查 `https://api.bgm.tv/calendar` 能否访问，必要时为 MofuBot 设置 `HTTPS_PROXY` 并重启。
 
 搜索和追番会把关键词或条目 ID 发给 Bangumi；查看分集时还会发送已看集数作为偏移量。B 站动态只直连公开 HTTPS 接口，发送 UP 主 UID，不使用登录凭据。匿名访问可能被限流；管理员可选填受信任的公网 `rsshub_base_url`，改为向该实例请求 `/bilibili/user/dynamic/<UID>`。仅使用有权访问的公开数据源，不在地址里放密钥。两种动态来源均不走代理。
 

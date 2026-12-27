@@ -40,7 +40,7 @@ func (s userState) index(uid string) int {
 	return slices.IndexFunc(s.Follows, func(up followedUP) bool { return up.UID == uid })
 }
 
-func (w *watcher) latest(ctx context.Context, uid string, _ plugin.Scope) (plugin.Result, error) {
+func (w *Watcher) latest(ctx context.Context, uid string, _ plugin.Scope) (plugin.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	items, err := w.fetch(ctx, uid)
@@ -58,7 +58,7 @@ func (w *watcher) latest(ctx context.Context, uid string, _ plugin.Scope) (plugi
 	return plugin.Result{Text: out.String()}, nil
 }
 
-func (w *watcher) follow(ctx context.Context, uid string, scope plugin.Scope) (plugin.Result, error) {
+func (w *Watcher) follow(ctx context.Context, uid string, scope plugin.Scope) (plugin.Result, error) {
 	release, err := w.beginPersonal(scope)
 	if err != nil {
 		return plugin.Result{}, err
@@ -94,7 +94,7 @@ func (w *watcher) follow(ctx context.Context, uid string, scope plugin.Scope) (p
 	return plugin.Result{Text: fmt.Sprintf("已在插件内关注 UP 主 %s。首次查询仅建立基线，不报告已有动态；用 /bili_updates 手动查看新增，不会主动推送。", uid)}, nil
 }
 
-func (w *watcher) list(_ context.Context, _ string, scope plugin.Scope) (plugin.Result, error) {
+func (w *Watcher) list(_ context.Context, _ string, scope plugin.Scope) (plugin.Result, error) {
 	state, err := w.store.Load(scope)
 	if err != nil {
 		return plugin.Result{}, err
@@ -110,7 +110,7 @@ func (w *watcher) list(_ context.Context, _ string, scope plugin.Scope) (plugin.
 	return plugin.Result{Text: out.String()}, nil
 }
 
-func (w *watcher) unfollow(ctx context.Context, uid string, scope plugin.Scope) (plugin.Result, error) {
+func (w *Watcher) unfollow(ctx context.Context, uid string, scope plugin.Scope) (plugin.Result, error) {
 	release, err := w.beginPersonal(scope)
 	if err != nil {
 		return plugin.Result{}, err
@@ -136,7 +136,7 @@ func (w *watcher) unfollow(ctx context.Context, uid string, scope plugin.Scope) 
 	return plugin.Result{Text: fmt.Sprintf("已取消插件内对 UP 主 %s 的关注。", uid)}, nil
 }
 
-func (w *watcher) updates(ctx context.Context, uid string, scope plugin.Scope) (plugin.Result, error) {
+func (w *Watcher) updates(ctx context.Context, uid string, scope plugin.Scope) (plugin.Result, error) {
 	release, err := w.beginPersonal(scope)
 	if err != nil {
 		return plugin.Result{}, err
@@ -225,7 +225,7 @@ func (w *watcher) updates(ctx context.Context, uid string, scope plugin.Scope) (
 	return plugin.Result{Text: out.String()}, nil
 }
 
-func (w *watcher) beginPersonal(scope plugin.Scope) (func(), error) {
+func (w *Watcher) beginPersonal(scope plugin.Scope) (func(), error) {
 	key := [2]string{scope.SiteID, scope.Speaker}
 	w.activeMu.Lock()
 	if _, exists := w.active[key]; exists {
