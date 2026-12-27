@@ -1,0 +1,7 @@
+{
+  "1.0.0": {
+    "en": "Ask about the character's day without using a command. Choose a time zone, sleep schedule and whether to simulate a three-day cold.",
+    "zh": "直接聊聊角色今天的打算和近况。可选时区、作息，还能让角色偶尔感冒，休息几天后好起来。",
+    "ja": "コマンドなしで今日の予定や体調を聞けます。タイムゾーンや生活リズム、3 日間の風邪の演出を設定できます。"
+  }
+}

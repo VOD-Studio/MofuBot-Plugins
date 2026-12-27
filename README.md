@@ -35,8 +35,9 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 从 **2.0.0** 开始，官方扩展只注册英文命令，旧的中文命令别名已移除。表中列出了对应的新用法。仍可以用中文直接问莫芙「这周三播什么番？」或让它记下自己的观看进度。
 
-| 插件 | 在聊天里试试 | 能查到什么 |
+| 插件 | 在聊天里试试 | 能做什么 |
 | --- | --- | --- |
+| 角色日常 · Daily Rhythm | 早上问「今天有什么打算？」，晚上问「后来怎么样了？」 | 让角色记得当天的安排，按当地作息和感冒恢复阶段聊天。不需要命令 |
 | [追番助手](#追番助手) | `/bangumi wed`、`/watchlist`、`/bili 946974` | 原「今日番剧」，一次安装即可查看番剧放送表、管理我的追番和关注 B 站动态 |
 | [天气](plugins/weather) | `/weather 杭州，浙江` | 当地实况估算、未来三天预报和穿衣建议。免费接口仅限非商业用途 |
 | [热榜](plugins/trending) | `/trending hn`、`/trending wiki` | [Hacker News](https://news.ycombinator.com/) 热门帖子或[中文维基百科](https://zh.wikipedia.org/) 浏览榜，各取前五条 |
@@ -72,7 +73,9 @@ Bangumi 无法访问时，`/bangumi` 会注明原因，改为直连 B 站的公�
 
 ## 配置和数据来源
 
-- **天气**会把地点名称或编号发给 [Open-Meteo](https://open-meteo.com/en/terms)，地名数据来自 [GeoNames](https://www.geonames.org/)。汇率查询会发送币种。天气、汇率、番剧和热榜使用宿主的 `HTTPS_PROXY` 和 `NO_PROXY` 设置。
+**角色日常**只给当前对话补充虚构的生活背景，不会代替角色发消息、拦截回复或调整插话频率。默认用上海时区和普通作息，可切换早睡或夜猫子。感冒选 `auto` 偶尔发生，`off` 关闭，或填当地起始日期（如 `2026-12-01`）：第一天嗓子不舒服，第二天休息，第三天恢复，第四天照常。按站点和角色推算，不读取聊天历史，不联网，不需要独立页面。
+
+- **天气**会把地点名称或编号发给 [Open-Meteo](https://open-meteo.com/en/terms)，地名数据来自 [GeoNames](https://www.geonames.org/)。汇率查询会发送币种。天气、汇率、Bangumi 和热榜使用宿主的 `HTTPS_PROXY` 和 `NO_PROXY` 设置。B 站排期和动态源始终直连。
 - **日期**按北京时间计算，天气按查询地时间，维基榜按 UTC 统计。万年历和摸鱼日历使用 [lunar-go](https://github.com/6tail/lunar-go)，支持 1901–2099 年，中国大陆调休数据覆盖 2002–2027 年。
 - **订阅**默认有 Go 博客和 GitHub 更新日志。只直连管理员指定的公开 HTTPS 地址，不走代理，也不接受聊天里临时发来的网址。
 

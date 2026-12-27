@@ -1,0 +1,57 @@
+{
+  "id": "rhythm",
+  "name": "Daily Rhythm",
+  "version": "1.0.0",
+  "description": "Give the character plans that last through the day, a sleep schedule and occasional fictional colds. Works in conversation without commands.",
+  "locales": {
+    "zh": {
+      "name": "角色日常",
+      "description": "早上聊过的计划，晚上还能接着聊。角色有自己的作息，偶尔也会着凉、休息、好转。直接聊天就行。"
+    },
+    "ja": {
+      "name": "キャラクターの日常",
+      "description": "朝に話した予定の続きを夜に聞けます。生活リズムがあり、ときには風邪をひいて休み、回復します。コマンドは不要です。"
+    }
+  },
+  "icon": "persona",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": ["./plugin"],
+  "config": [
+    {
+      "key": "timezone",
+      "type": "text",
+      "label": "Time zone",
+      "default": "Asia/Shanghai",
+      "help": "Use an IANA time zone such as Asia/Tokyo or Europe/London.",
+      "locales": {
+        "zh": {"label": "角色所在时区", "help": "填写时区名，例如 Asia/Shanghai 或 Asia/Tokyo。"},
+        "ja": {"label": "タイムゾーン", "help": "Asia/Tokyo などのタイムゾーン名を指定します。"}
+      }
+    },
+    {
+      "key": "routine",
+      "type": "select",
+      "label": "Schedule",
+      "default": "standard",
+      "options": ["early", "standard", "late"],
+      "help": "Usual sleep hours: early 22:00–06:00, standard 23:00–07:00, late 01:00–09:00. This does not mute replies.",
+      "locales": {
+        "zh": {"label": "作息", "help": "早睡 early 22 点到 6 点，普通 standard 23 点到 7 点，夜猫子 late 凌晨 1 点到 9 点。只影响聊天背景，不会让机器人静音。"},
+        "ja": {"label": "生活リズム", "help": "就寝時間は早寝 early が 22〜6 時、通常 standard が 23〜7 時、夜型 late が 1〜9 時です。返信は止まりません。"}
+      }
+    },
+    {
+      "key": "cold",
+      "type": "text",
+      "label": "Fictional cold",
+      "default": "auto",
+      "help": "Use auto for occasional colds, off to disable, or a local start date (YYYY-MM-DD) for one three-day episode.",
+      "locales": {
+        "zh": {"label": "模拟感冒", "help": "auto 偶尔着凉，off 关闭，或填写当地日期（如 2026-12-01），从那天开始经历一次为期三天的感冒。"},
+        "ja": {"label": "風邪の演出", "help": "auto で時々風邪をひき、off で無効にします。現地の日付（YYYY-MM-DD）を入れると、その日から 3 日間だけ風邪をひきます。"}
+      }
+    }
+  ]
+}

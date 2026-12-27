@@ -37,6 +37,7 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 
 | Plugin | Try it | What you get |
 | --- | --- | --- |
+| Daily Rhythm | Ask about today's plans in the morning, then check in that evening | A consistent day for the character, including sleep and occasional colds. No command needed |
 | [Weather](plugins/weather) | `/weather Tokyo` | Current estimates, a three-day forecast and clothing suggestions. The free API is for non-commercial use only. |
 | [Anime Tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress and public Bilibili posts in a single plugin. |
 | [Trending](plugins/trending) | `/trending hn` or `/trending wiki` | Up to five stories from [Hacker News](https://news.ycombinator.com/) or popular pages on [Chinese Wikipedia](https://zh.wikipedia.org/). |
@@ -65,7 +66,9 @@ Search terms and subject IDs go to Bangumi. Episode lookup also sends the number
 
 ## Configuration and data
 
-- Weather sends the location name or ID to [Open-Meteo](https://open-meteo.com/en/terms), which uses [GeoNames](https://www.geonames.org/). Currency lookups send currency codes. Weather, exchange rates, anime schedules and trending lists respect the host’s `HTTPS_PROXY` and `NO_PROXY` settings.
+**Daily Rhythm** adds fictional background to a conversation. It never sends or blocks messages or changes how often the bot joins in. Choose a time zone (default `Asia/Shanghai`) and an early, standard or late schedule. Set colds to `auto` for occasional episodes, `off` to disable them, or a local start date such as `2026-12-01`. The character has a sore throat, rests the following day, feels better on day three and is back to normal on day four. It works locally per site and character, without reading chat history or adding an admin page.
+
+- Weather sends the location name or ID to [Open-Meteo](https://open-meteo.com/en/terms), which uses [GeoNames](https://www.geonames.org/). Currency lookups send currency codes. Weather, exchange rates, Bangumi and trending lists respect the host’s `HTTPS_PROXY` and `NO_PROXY` settings. Bilibili schedules and posts sources use direct connections.
 - Dates use Beijing time except for local weather and Wikipedia statistics (UTC). Chinese Calendar and Time Off Countdown use [lunar-go](https://github.com/6tail/lunar-go) for 1901–2099. Adjusted workdays in mainland China cover 2002–2027.
 - Feeds start with the Go blog and GitHub Changelog. Connections go directly to public HTTPS addresses configured by an administrator, never through a proxy or to a URL supplied in chat.
 
