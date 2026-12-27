@@ -21,7 +21,7 @@ Use the admin panel of an existing MofuBot instance. Install and update each plu
 
 1. Open **Skills → Plugins → Plugin market**. Click **Add official list**, then **Save lists**.
 2. Click **Install** next to a plugin. New plugins are disabled. Choose who can use the plugin and in which rooms, then enable it.
-3. For example, install Calendar and send `/calendar 2027-02-06` in an allowed room. You’ll see the lunar date and holidays. Slash commands do not call a language model.
+3. For example, install Chinese Calendar and send `/calendar 2027-02-06` in an allowed room. You’ll see the lunar date and holidays. Slash commands do not call a language model.
 
 On older versions, paste this URL on its own line in **More plugin lists** and save:
 
@@ -38,17 +38,17 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 | Plugin | Try it | What you get |
 | --- | --- | --- |
 | [Weather](plugins/weather) | `/weather Tokyo` | Current estimates, a three-day forecast and clothing suggestions. The free API is for non-commercial use only. |
-| [Anime tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress and public Bilibili posts in a single plugin. |
+| [Anime Tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress and public Bilibili posts in a single plugin. |
 | [Trending](plugins/trending) | `/trending hn` or `/trending wiki` | Up to five stories from [Hacker News](https://news.ycombinator.com/) or popular pages on [Chinese Wikipedia](https://zh.wikipedia.org/). |
 | [Feeds](plugins/rss) | `/rss` or `/rss Go 博客` | List approved RSS and Atom feeds or read the five latest entries. No push notifications. |
-| [Exchange rates](plugins/exchange) | `/exchange 100 USD CNY` | [Frankfurter](https://frankfurter.dev/) reference rates with the effective date, excluding fees. |
-| [Calendar](plugins/calendar) | `/calendar 2027-02-06` | Lunar dates, solar terms, holidays, workdays and date differences. Works offline. |
-| [Time off](plugins/slacking) | `/slacking` | A countdown to the end of the workday, weekends and holidays. Set a finish time or keep 18:00. Works offline. |
-| [Daily quote](plugins/hitokoto) | `/hitokoto` | A new line at midnight. Separate custom entries with `\|`. Works offline. |
+| [Exchange Rates](plugins/exchange) | `/exchange 100 USD CNY` | [Frankfurter](https://frankfurter.dev/) reference rates with the effective date, excluding fees. |
+| [Chinese Calendar](plugins/calendar) | `/calendar 2027-02-06` | Lunar dates, solar terms, holidays, workdays and date differences. Works offline. |
+| [Time Off Countdown](plugins/slacking) | `/slacking` | A countdown to the end of the workday, weekends and holidays. Set a finish time or keep 18:00. Works offline. |
+| [Daily Line](plugins/hitokoto) | `/hitokoto` | A new line at midnight. Separate custom entries with `\|`. Works offline. |
 
 Check-ins, polls, raffles and the toolbox are [bundled with MofuBot](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件). Install them directly in the market without adding this list.
 
-## Anime tracker
+## Anime Tracker
 
 Update the existing [bangumi](plugins/bangumi) plugin. Personal records are local to the site and speaker. They do not change accounts on either platform. Replies in a room are public.
 
@@ -62,7 +62,7 @@ Search terms and subject IDs go to Bangumi. Episode lookup also sends the number
 ## Configuration and data
 
 - Weather sends the location name or ID to [Open-Meteo](https://open-meteo.com/en/terms), which uses [GeoNames](https://www.geonames.org/). Currency lookups send currency codes. Weather, exchange rates, anime schedules and trending lists respect the host’s `HTTPS_PROXY` and `NO_PROXY` settings.
-- Dates use Beijing time except for local weather and Wikipedia statistics (UTC). Calendar and Time off use [lunar-go](https://github.com/6tail/lunar-go) for 1901–2099. Adjusted workdays in mainland China cover 2002–2027.
+- Dates use Beijing time except for local weather and Wikipedia statistics (UTC). Chinese Calendar and Time Off Countdown use [lunar-go](https://github.com/6tail/lunar-go) for 1901–2099. Adjusted workdays in mainland China cover 2002–2027.
 - Feeds start with the Go blog and GitHub Changelog. Connections go directly to public HTTPS addresses configured by an administrator, never through a proxy or to a URL supplied in chat.
 
 <details>
@@ -82,6 +82,6 @@ Save and send `/rss Go blog`.
 
 ## Updates and support
 
-Click **Update** in the same market list to keep settings and data. For a manual installation, upload the plugin ZIP from [Releases](https://github.com/VOD-Studio/MofuBot-Plugins/releases), not a source archive. Each ZIP includes Linux and macOS binaries for amd64 and arm64.
+Update from the **Versions** tab of a plugin, or go back to an earlier version there. Settings and data are kept. For a manual installation, upload the plugin ZIP from [Releases](https://github.com/VOD-Studio/MofuBot-Plugins/releases), not a source archive. Each ZIP includes Linux and macOS binaries for amd64 and arm64.
 
 [Report a problem](https://github.com/VOD-Studio/MofuBot-Plugins/issues/new/choose) with the plugin name and version, or [report a security issue privately](SECURITY.md). To add a plugin, see the [contribution guide](CONTRIBUTING.md) and [plugin SDK](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md).

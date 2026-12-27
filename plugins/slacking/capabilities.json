@@ -1,0 +1,24 @@
+{
+  "tools": [
+    {
+      "name": "slacking_countdown",
+      "title": "Check the time-off countdown",
+      "locales": {
+        "ja": "休みまでのカウントダウンを見る",
+        "zh": "查询摸鱼倒计时"
+      },
+      "description": "按北京时间查询今天是否上班、距离设定下班时刻多久、什么时候到不用补班的周末及下一段已收录的中国大陆假期。",
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "slacking",
+      "description": "Countdown to the end of the workday, the weekend and the next holiday",
+      "locales": {
+        "ja": "退勤、週末、次の祝日までのカウントダウン",
+        "zh": "查看下班、周末和节假日倒计时。"
+      }
+    }
+  ]
+}

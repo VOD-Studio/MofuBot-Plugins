@@ -89,6 +89,6 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 ## 更新和反馈
 
-有新版时，在原来的市场目录里点 **更新**，保留设置和数据。也可以下载 [Releases](https://github.com/VOD-Studio/MofuBot-Plugins/releases) 中的插件 ZIP，直接上传，不要选 GitHub 自动生成的源码包。每个 ZIP 同时支持 Linux 和 macOS 的 amd64、arm64。
+插件名称用英文，说明跟着后台的语言走。有新版时，在插件的“版本”里更新，也可以换回旧版，设置和数据都保留。也可以下载 [Releases](https://github.com/VOD-Studio/MofuBot-Plugins/releases) 中的插件 ZIP，直接上传，不要选 GitHub 自动生成的源码包。每个 ZIP 同时支持 Linux 和 macOS 的 amd64、arm64。
 
 遇到问题请[提交反馈](https://github.com/VOD-Studio/MofuBot-Plugins/issues/new/choose)，注明插件名和版本。安全问题请[私下报告](SECURITY.md)。想添加插件，请看[贡献指南](CONTRIBUTING.md)和[插件 SDK](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md)。

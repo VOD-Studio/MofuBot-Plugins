@@ -93,8 +93,12 @@ func build(newOnly bool) error {
 		return fmt.Errorf("需要在支持的平台验证插件，当前为 %s", native)
 	}
 	for _, m := range list {
-		if err := initialize(filepath.Join(work, native, m.ID), m); err != nil {
+		c, err := initialize(filepath.Join(work, native, m.ID), m)
+		if err != nil {
 			return fmt.Errorf("%s 初始化：%w", m.ID, err)
+		}
+		if err := checkCapabilities(m.ID, c); err != nil {
+			return fmt.Errorf("%s：%w", m.ID, err)
 		}
 		name := m.ID + "-" + m.Version + ".zip"
 		file, err := os.Create(filepath.Join("dist", name))
@@ -154,6 +158,10 @@ func pack(dst io.Writer, work string, m plugin.Manifest) error {
 			return err
 		}
 	}
+	// 停用时后台靠它列出命令和工具。
+	if err := add("capabilities.json", filepath.Join("plugins", m.ID, "capabilities.json"), 0o644); err != nil {
+		return err
+	}
 	manifest, err := archive.Create("plugin.json")
 	if err != nil {
 		return err
@@ -164,26 +172,26 @@ func pack(dst io.Writer, work string, m plugin.Manifest) error {
 	return archive.Close()
 }
 
-func initialize(program string, m plugin.Manifest) error {
+func initialize(program string, m plugin.Manifest) (c plugin.Capabilities, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	dataDir, err := os.MkdirTemp("", "plugin-data-*")
 	if err != nil {
-		return err
+		return c, err
 	}
 	defer os.RemoveAll(dataDir)
 	cmd := exec.CommandContext(ctx, program)
 	cmd.Dir, cmd.Stderr = dataDir, os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return c, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return c, err
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return c, err
 	}
 	config := map[string]any{}
 	for _, f := range m.Config {
@@ -203,13 +211,13 @@ func initialize(program string, m plugin.Manifest) error {
 	in.Close()
 	waitErr := cmd.Wait()
 	if err != nil {
-		return err
+		return c, err
 	}
 	if reply.Error != nil {
-		return fmt.Errorf("初始化失败：%s", reply.Error)
+		return c, fmt.Errorf("初始化失败：%s", reply.Error)
 	}
 	if waitErr != nil {
-		return waitErr
+		return c, waitErr
 	}
-	return checkCommands(reply.Result.Commands)
+	return reply.Result, nil
 }

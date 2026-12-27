@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -53,6 +54,41 @@ func TestPluginLayoutRejectsFlatBusinessFiles(t *testing.T) {
 	}
 }
 
+// 每个插件都能启动，提交的 capabilities.json 与它真正提供的一致，各语言写全。
+//
+// 改了命令或工具之后运行 make capabilities 重新生成。
+func TestPlugins(t *testing.T) {
+	t.Chdir("../..")
+	list, err := manifests(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if out, err := exec.Command("go", "build", "-o", bin+string(os.PathSeparator), "./plugins/...").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, m := range list {
+		t.Run(m.ID, func(t *testing.T) {
+			c, err := initialize(filepath.Join(bin, m.ID), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if os.Getenv("UPDATE") != "" {
+				raw, err := formatCapabilities(c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join("plugins", m.ID, "capabilities.json"), raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := checkCapabilities(m.ID, c); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 func TestVersionOrder(t *testing.T) {
 	old, err := version("1.9.99")
 	if err != nil {
@@ -72,6 +108,12 @@ func TestVersionOrder(t *testing.T) {
 func TestPackSelectsCorrectExecutable(t *testing.T) {
 	work := t.TempDir()
 	t.Chdir(work)
+	if err := os.MkdirAll("plugins/weather", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("plugins/weather/capabilities.json", []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile("LICENSE", []byte("license"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +152,9 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 	var manifest plugin.Manifest
 	if err := json.Unmarshal(read("plugin.json"), &manifest); err != nil {
 		t.Fatal(err)
+	}
+	if string(read("capabilities.json")) != "{}" {
+		t.Error("安装包没有带上命令和工具的清单")
 	}
 	if len(manifest.Command) != 0 {
 		t.Fatal("未知平台不应误用默认架构")

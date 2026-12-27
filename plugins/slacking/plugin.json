@@ -1,17 +1,41 @@
 {
   "id": "slacking",
-  "name": "摸鱼日历",
-  "description": "查看下班、周末和节假日倒计时，区分休息日与调休补班。",
-  "version": "2.0.0",
+  "name": "Time Off Countdown",
+  "version": "2.0.1",
+  "description": "Countdown to the end of the workday, weekends and holidays, with adjusted workdays taken into account.",
+  "locales": {
+    "zh": {
+      "name": "摸鱼日历",
+      "description": "查看下班、周末和节假日倒计时，区分休息日与调休补班。"
+    },
+    "ja": {
+      "name": "休みまでのカウントダウン",
+      "description": "退勤、週末、祝日までのカウントダウン。振替出勤日も区別する。"
+    }
+  },
+  "icon": "song",
   "author": "MofuBot",
+  "network": [],
   "protocol": 1,
-  "command": ["./plugin"],
+  "command": [
+    "./plugin"
+  ],
   "config": [
     {
       "key": "off_time",
-      "label": "下班时间",
+      "label": "End of the workday",
       "type": "text",
-      "help": "北京时间，使用 24 小时制 HH:MM，例如 18:00。",
+      "help": "Beijing time in 24-hour HH:MM, for example 18:00.",
+      "locales": {
+        "zh": {
+          "label": "下班时间",
+          "help": "北京时间，使用 24 小时制 HH:MM，例如 18:00。"
+        },
+        "ja": {
+          "label": "退勤時刻",
+          "help": "北京時間、24 時間表記の HH:MM。例：18:00。"
+        }
+      },
       "default": "18:00"
     }
   ]

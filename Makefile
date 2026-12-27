@@ -1,4 +1,4 @@
-.PHONY: check audit test package preview catalog ci
+.PHONY: check audit test capabilities package preview catalog ci
 
 check:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -13,6 +13,9 @@ audit:
 
 test:
 	go test -race ./...
+
+capabilities:
+	UPDATE=1 go test ./scripts/bundle -run TestPlugins
 
 package:
 	go run ./scripts/bundle

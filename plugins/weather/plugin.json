@@ -1,9 +1,26 @@
 {
-	"id": "weather",
-	"name": "天气",
-	"version": "2.0.0",
-	"description": "查询天气实况、未来三天预报和穿衣建议。Open-Meteo 免费接口仅限非商业用途。",
-	"author": "MofuBot",
-	"protocol": 1,
-	"command": ["./plugin"]
+  "id": "weather",
+  "name": "Weather",
+  "version": "2.0.1",
+  "description": "Current conditions, a three-day forecast and what to wear. The free Open-Meteo API is for non-commercial use only.",
+  "locales": {
+    "zh": {
+      "name": "天气",
+      "description": "查询天气实况、未来三天预报和穿衣建议。Open-Meteo 免费接口仅限非商业用途。"
+    },
+    "ja": {
+      "name": "天気",
+      "description": "今の天気、3 日間の予報と服装の目安。Open-Meteo の無料 API は非商用に限る。"
+    }
+  },
+  "icon": "web",
+  "author": "MofuBot",
+  "network": [
+    "api.open-meteo.com",
+    "geocoding-api.open-meteo.com"
+  ],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ]
 }

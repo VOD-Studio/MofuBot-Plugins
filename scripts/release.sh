@@ -14,6 +14,7 @@ if [[ $mode == --publish ]]; then
     [[ $GITHUB_REPOSITORY == "$repo" && $GITHUB_REF == refs/heads/main && $GITHUB_REF_PROTECTED == true ]]
     [[ $GITHUB_SHA == "$(git rev-parse HEAD)" ]]
 fi
+echo '[]' > "$work/releases.json"
 if [[ $mode != --preview ]]; then
     gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add' > "$work/releases.json"
 fi
@@ -32,7 +33,7 @@ reconcile() {
         if [[ $mode == --catalog ]]; then return; fi
         release=$(gh api -X POST "repos/$repo/releases" -F draft=true -f tag_name="$tag" \
             -f target_commitish="$GITHUB_SHA" -f name="$(jq -r '.name + " " + .version' "$manifest")" \
-            -f body="$(jq -r .description "$manifest")")
+            -f body="$(jq -r --arg v "$version" '.[$v] | .zh, "", .en' "$notes")")
     fi
     draft=$(jq -er '.id' <<< "$release")
     target=$(jq -er .target_commitish <<< "$release")
@@ -62,6 +63,7 @@ reconcile() {
             { echo "$tag 的提交与发布记录不同" >&2; exit 1; }
     fi
     sum=$remote
+    date=$(jq -er '.published_at[:10]' <<< "$release")
 }
 
 for manifest in plugins/*/plugin.json; do
@@ -70,10 +72,14 @@ for manifest in plugins/*/plugin.json; do
     [[ $manifest == "plugins/$id/plugin.json" ]]
     tag="$id/v$version"
     file="$id-$version.zip"
+    notes="plugins/$id/notes.json"
+    date=$(date -u +%F)
     sum=$(awk -v file="$file" '$2 == file {print $1}' dist/SHA256SUMS)
+    # notes.json 和 capabilities.json 已由打包步骤核对过。
     if [[ -n $sum ]]; then
         [[ $sum =~ ^[a-f0-9]{64}$ ]]
         (cd dist && printf '%s  %s\n' "$sum" "$file" | shasum -a 256 -c -)
+        unzip -p "dist/$file" capabilities.json | cmp - "plugins/$id/capabilities.json"
         unzip -p "dist/$file" plugin.json | jq -e --slurpfile source "$manifest" '
             del(.command, .platforms) == ($source[0] | del(.command, .platforms)) and
             (.platforms | keys == ["darwin/amd64","darwin/arm64","linux/amd64","linux/arm64"])' >/dev/null
@@ -88,8 +94,23 @@ for manifest in plugins/*/plugin.json; do
         continue
     fi
     if [[ $mode != --preview ]]; then reconcile; fi
-    jq -c --arg sum "$sum" --arg home "$base/tree/$tag/plugins/$id" --arg url "$base/releases/download/$id%2Fv$version/$file" \
-        '{id,name,version,description,author,homepage:$home,download:$url,sha256:$sum}' "$manifest" >> "$work/offers.jsonl"
+    # 外层的 version、download 和 sha256 留给只认一个版本的旧版 MofuBot。
+    # 历史版本只列受不可变发布保护的，首发的 1.0.0 用了有 HTTP 安全问题的 Go，不再提供。
+    jq -c --arg id "$id" --arg version "$version" --arg date "$date" --arg sum "$sum" --arg base "$base" \
+        --slurpfile notes "$notes" --slurpfile capabilities "plugins/$id/capabilities.json" --slurpfile releases "$work/releases.json" '
+        def offer($v; $day; $digest): {
+            version: $v, date: $day,
+            download: "\($base)/releases/download/\($id)%2Fv\($v)/\($id)-\($v).zip", sha256: $digest
+        } + ($notes[0][$v] // {} | if .en then {notes: .en, notes_locales: del(.en)} else {} end);
+        offer($version; $date; $sum) as $current |
+        [$releases[0][] | select(.immutable == true and .draft == false and (.tag_name | startswith($id + "/v"))) |
+            (.tag_name | ltrimstr($id + "/v")) as $v | select($v != $version) |
+            offer($v; .published_at[:10]; .assets[] | select(.name == "\($id)-\($v).zip") | .digest | ltrimstr("sha256:"))
+        ] as $history |
+        {id, name, version, description, locales, icon, author, homepage: "\($base)/tree/\($id)/v\($version)/plugins/\($id)",
+            network, capabilities: $capabilities[0], download: $current.download, sha256: $sum,
+            versions: ([$current] + ($history | sort_by(.version | split(".") | map(tonumber)) | reverse))}
+    ' "$manifest" >> "$work/offers.jsonl"
 done
 if [[ $mode != --preview ]]; then test -s "$work/offers.jsonl"; fi
 touch "$work/offers.jsonl"

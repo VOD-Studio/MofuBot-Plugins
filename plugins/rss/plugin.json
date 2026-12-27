@@ -1,17 +1,44 @@
 {
   "id": "rss",
-  "name": "订阅",
-  "description": "按白名单查看 RSS 和 Atom 的最新文章，不主动推送。",
-  "version": "2.0.0",
+  "name": "Feeds",
+  "version": "2.0.1",
+  "description": "Latest articles from the RSS and Atom feeds you approve. Never posts on its own.",
+  "locales": {
+    "zh": {
+      "name": "订阅",
+      "description": "按白名单查看 RSS 和 Atom 的最新文章，不主动推送。"
+    },
+    "ja": {
+      "name": "フィード",
+      "description": "許可した RSS と Atom の最新記事を読む。自動では投稿しない。"
+    }
+  },
+  "icon": "doc",
   "author": "MofuBot",
+  "network": [
+    "go.dev",
+    "github.blog"
+  ],
   "protocol": 1,
-  "command": ["./plugin"],
+  "command": [
+    "./plugin"
+  ],
   "config": [
     {
       "key": "sources",
-      "label": "订阅源白名单",
+      "label": "Approved feeds",
       "type": "text",
-      "help": "填写 JSON 数组，每项包含 name（名称）和 url（公开 HTTPS 订阅地址）。名称不得重复，最多 12 个；填 [] 可清空。",
+      "help": "A JSON array. Each item has a name and a url, which must be a public HTTPS feed. Names must be unique, up to 12 feeds. Use [] to clear the list.",
+      "locales": {
+        "zh": {
+          "label": "订阅源白名单",
+          "help": "填写 JSON 数组，每项包含 name（名称）和 url（公开 HTTPS 订阅地址）。名称不得重复，最多 12 个；填 [] 可清空。"
+        },
+        "ja": {
+          "label": "許可するフィード",
+          "help": "JSON の配列。各項目に name（名前）と url（公開 HTTPS のフィード）を書く。名前は重複不可、最大 12 件。[] で空にできる。"
+        }
+      },
       "default": "[{\"name\":\"Go 博客\",\"url\":\"https://go.dev/blog/feed.atom\"},{\"name\":\"GitHub 更新日志\",\"url\":\"https://github.blog/changelog/feed/\"}]"
     }
   ]

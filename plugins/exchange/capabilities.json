@@ -1,0 +1,50 @@
+{
+  "tools": [
+    {
+      "name": "exchange",
+      "title": "Check the reference rate",
+      "locales": {
+        "ja": "参考レートを調べる",
+        "zh": "查询参考汇率"
+      },
+      "description": "按 Frankfurter 最新参考价计算指定金额的换算结果，返回汇率日期和来源。不是实时交易报价。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "string",
+            "pattern": "^[0-9]{1,12}(\\.[0-9]{1,8})?$",
+            "description": "非负十进制金额的字符串，例如 \"100\"；整数最多 12 位、小数最多 8 位。"
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$",
+            "description": "原币种，例如 USD。"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$",
+            "description": "目标币种，例如 CNY。"
+          }
+        },
+        "required": [
+          "amount",
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "exchange",
+      "description": "Convert an amount at the reference rate: /exchange 100 USD CNY",
+      "locales": {
+        "ja": "参考レートで換算：/exchange 100 USD CNY",
+        "zh": "按参考汇率换算金额：/exchange 100 USD CNY"
+      }
+    }
+  ]
+}
