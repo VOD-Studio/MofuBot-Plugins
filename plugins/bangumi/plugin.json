@@ -1,17 +1,44 @@
 {
   "id": "bangumi",
-  "name": "追番助手",
-  "description": "查看番剧放送表，管理我的追番与观看进度，按需查看 B 站 UP 主的新动态。",
-  "version": "2.0.0",
+  "name": "Anime Tracker",
+  "version": "2.0.1",
+  "description": "Anime broadcast schedules, your own watchlist and progress, and posts by Bilibili creators.",
+  "locales": {
+    "zh": {
+      "name": "追番助手",
+      "description": "查看番剧放送表，管理我的追番与观看进度，按需查看 B 站 UP 主的新动态。"
+    },
+    "ja": {
+      "name": "アニメトラッカー",
+      "description": "アニメの放送予定、自分の視聴リストと進み具合、Bilibili の投稿者の新しい投稿。"
+    }
+  },
+  "icon": "eye",
   "author": "MofuBot",
+  "network": [
+    "api.bgm.tv",
+    "api.bilibili.com"
+  ],
   "protocol": 1,
-  "command": ["./plugin"],
+  "command": [
+    "./plugin"
+  ],
   "config": [
     {
       "key": "rsshub_base_url",
-      "label": "B 站动态 RSSHub 地址（可选）",
+      "label": "RSSHub address for Bilibili posts",
       "type": "text",
-      "help": "留空直连 B 站公开接口。也可以填受信任的公网 HTTPS RSSHub 实例根地址，改由该实例查询公开动态。会发送 UP 主 UID，不要填写凭据。"
+      "help": "Leave empty to use the public Bilibili API. Or enter the root address of a public HTTPS RSSHub instance you trust, and public posts are read from there. The creator's UID is sent. Do not include credentials.",
+      "locales": {
+        "zh": {
+          "label": "B 站动态 RSSHub 地址（可选）",
+          "help": "留空直连 B 站公开接口。也可以填受信任的公网 HTTPS RSSHub 实例根地址，改由该实例查询公开动态。会发送 UP 主 UID，不要填写凭据。"
+        },
+        "ja": {
+          "label": "Bilibili の投稿を読む RSSHub のアドレス",
+          "help": "空欄なら Bilibili の公開 API を直接使う。信頼できる公開 HTTPS の RSSHub のアドレスを入れると、そこから公開投稿を読む。投稿者の UID が送られる。認証情報は入れないこと。"
+        }
+      }
     }
   ]
 }

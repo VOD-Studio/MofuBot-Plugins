@@ -1,9 +1,26 @@
 {
   "id": "trending",
-  "name": "热榜",
-  "description": "查询 Hacker News 热门帖子和中文维基百科热门条目。",
-  "version": "2.0.0",
+  "name": "Trending",
+  "version": "2.0.1",
+  "description": "Popular posts on Hacker News and popular articles on Chinese Wikipedia.",
+  "locales": {
+    "zh": {
+      "name": "热榜",
+      "description": "查询 Hacker News 热门帖子和中文维基百科热门条目。"
+    },
+    "ja": {
+      "name": "トレンド",
+      "description": "Hacker News の人気の投稿と中国語版ウィキペディアの人気記事。"
+    }
+  },
+  "icon": "bolt",
   "author": "MofuBot",
+  "network": [
+    "hacker-news.firebaseio.com",
+    "wikimedia.org"
+  ],
   "protocol": 1,
-  "command": ["./plugin"]
+  "command": [
+    "./plugin"
+  ]
 }

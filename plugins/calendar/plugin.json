@@ -1,9 +1,23 @@
 {
   "id": "calendar",
-  "name": "万年历",
-  "description": "查询农历、节气、节日、调休和日期倒计时。",
-  "version": "2.0.0",
+  "name": "Chinese Calendar",
+  "version": "2.0.1",
+  "description": "Lunar dates, solar terms, holidays, adjusted workdays and countdowns. Works offline.",
+  "locales": {
+    "zh": {
+      "name": "万年历",
+      "description": "查询农历、节气、节日、调休和日期倒计时。"
+    },
+    "ja": {
+      "name": "中国の暦",
+      "description": "旧暦、二十四節気、祝日、振替出勤日と日数の計算。オフラインで使える。"
+    }
+  },
+  "icon": "diary",
   "author": "MofuBot",
+  "network": [],
   "protocol": 1,
-  "command": ["./plugin"]
+  "command": [
+    "./plugin"
+  ]
 }

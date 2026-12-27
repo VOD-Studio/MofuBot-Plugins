@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,80 @@ func checkLayout(root string) error {
 		return fmt.Errorf("%s 需要 main.go 入口和 internal/ 业务包", root)
 	}
 	return nil
+}
+
+// languages 是除英文外必须写全的语言。
+var languages = []string{"zh", "ja"}
+
+// checkText 检查名称、说明和配置项的写法，以及当前版本的更新说明。
+func checkText(root string, m plugin.Manifest) error {
+	if m.Icon == "" || m.Network == nil {
+		return errors.New("请写明 icon 和 network，不联网时 network 写 []")
+	}
+	for _, lang := range languages {
+		if text := m.Locales[lang]; text.Name == "" || text.Description == "" {
+			return fmt.Errorf("缺少 %s 的名称或说明", lang)
+		}
+		for _, f := range m.Config {
+			if text := f.Locales[lang]; text.Label == "" || (text.Help == "") != (f.Help == "") {
+				return fmt.Errorf("配置项 %s 缺少 %s 的写法", f.Key, lang)
+			}
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "notes.json"))
+	if err != nil {
+		return err
+	}
+	var notes map[string]map[string]string
+	if err := json.Unmarshal(data, &notes); err != nil {
+		return fmt.Errorf("notes.json：%w", err)
+	}
+	for _, lang := range append([]string{"en"}, languages...) {
+		if notes[m.Version][lang] == "" {
+			return fmt.Errorf("notes.json 缺少 %s 的 %s 更新说明", m.Version, lang)
+		}
+	}
+	return nil
+}
+
+// checkCapabilities 检查程序真正提供的命令和工具，并与提交的 capabilities.json 核对。
+func checkCapabilities(id string, c plugin.Capabilities) error {
+	if err := checkCommands(c.Commands); err != nil {
+		return err
+	}
+	for _, lang := range languages {
+		for _, cmd := range c.Commands {
+			if cmd.Locales[lang] == "" {
+				return fmt.Errorf("命令 %s 缺少 %s 的说明", cmd.Name, lang)
+			}
+		}
+		for _, tool := range c.Tools {
+			if tool.Locales[lang] == "" {
+				return fmt.Errorf("工具 %s 缺少 %s 的标题", tool.Name, lang)
+			}
+		}
+	}
+	written, err := os.ReadFile(filepath.Join("plugins", id, "capabilities.json"))
+	if err != nil {
+		return err
+	}
+	actual, err := formatCapabilities(c)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(written, actual) {
+		return errors.New("capabilities.json 过时了，用 make capabilities 重新生成")
+	}
+	return nil
+}
+
+func formatCapabilities(c plugin.Capabilities) ([]byte, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(c)
+	return out.Bytes(), err
 }
 
 func checkCommands(commands []plugin.CommandInfo) error {
@@ -101,6 +176,9 @@ func manifests(newOnly bool) ([]plugin.Manifest, error) {
 		}
 		if !validID.MatchString(m.ID) || m.ID != dir.Name() || m.Protocol != plugin.ProtocolVersion || m.Name == "" || m.Description == "" || m.Author == "" {
 			return nil, fmt.Errorf("%s 的插件清单无效", dir.Name())
+		}
+		if err := checkText(root, m); err != nil {
+			return nil, fmt.Errorf("%s：%w", dir.Name(), err)
 		}
 		v, err := version(m.Version)
 		if err != nil {
@@ -163,7 +241,7 @@ func published(id string, next [3]int) (bool, error) {
 	for line := range strings.SplitSeq(string(old), "\n") {
 		sums[line] = true
 	}
-	args := []string{"diff", "--quiet", ref, "--", "plugins/" + id + "/plugin.json", ":(exclude)**/*_test.go"}
+	args := []string{"diff", "--quiet", ref, "--", "plugins/" + id + "/plugin.json", "plugins/" + id + "/capabilities.json", ":(exclude)**/*_test.go"}
 	for line := range strings.SplitSeq(string(paths), "\n") {
 		kind, value, _ := strings.Cut(line, " ")
 		switch kind {

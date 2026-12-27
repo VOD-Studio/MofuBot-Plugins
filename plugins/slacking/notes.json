@@ -1,0 +1,22 @@
+{
+  "2.0.1": {
+    "en": "Name, commands and settings in English, Chinese and Japanese",
+    "zh": "名称、命令和设置有了英文、中文和日文",
+    "ja": "名前、コマンド、設定が英語、中国語、日本語に対応"
+  },
+  "2.0.0": {
+    "en": "Commands are in English only; the Chinese aliases are gone",
+    "zh": "只保留英文命令，去掉了中文别名",
+    "ja": "コマンドは英語だけになり、中国語の別名はなくなった"
+  },
+  "1.0.2": {
+    "en": "Lists the dependencies of each platform in the package",
+    "zh": "安装包附上各个平台的依赖清单",
+    "ja": "プラットフォームごとの依存関係の一覧をパッケージに同梱"
+  },
+  "1.0.1": {
+    "en": "Rebuilt with a Go release that fixes HTTP security issues",
+    "zh": "改用修复了 HTTP 安全问题的 Go 重新构建",
+    "ja": "HTTP のセキュリティ問題を修正した Go で再ビルド"
+  }
+}

@@ -1,17 +1,41 @@
 {
   "id": "hitokoto",
-  "name": "每日一言",
-  "description": "每天读一句原创短句或自选语录，不依赖网络。",
-  "version": "2.0.0",
+  "name": "Daily Line",
+  "version": "2.0.1",
+  "description": "A short line to read each day, original or from your own list. Works offline.",
+  "locales": {
+    "zh": {
+      "name": "每日一言",
+      "description": "每天读一句原创短句或自选语录，不依赖网络。"
+    },
+    "ja": {
+      "name": "今日のひとこと",
+      "description": "毎日ひとつの短い言葉。自分で用意した言葉も使える。オフラインで動く。"
+    }
+  },
+  "icon": "bubbles",
   "author": "MofuBot",
+  "network": [],
   "protocol": 1,
-  "command": ["./plugin"],
+  "command": [
+    "./plugin"
+  ],
   "config": [
     {
       "key": "quotes",
-      "label": "自定义语录库",
+      "label": "Your own lines",
       "type": "text",
-      "help": "用竖线 | 分隔，自定义语录将替换内置句库；最多 128 条，每条最多 120 字。不填写则使用原创短句。同一天语录不变（换库除外）。语录会显示给其他能使用插件的人，请勿填入隐私。",
+      "help": "Separate them with |. They replace the built-in lines: up to 128, each up to 120 characters. Leave empty to use the built-in ones. The line stays the same all day unless you change the list. Everyone who can use the plugin sees them, so leave out anything private.",
+      "locales": {
+        "zh": {
+          "label": "自定义语录库",
+          "help": "用竖线 | 分隔，自定义语录将替换内置句库；最多 128 条，每条最多 120 字。不填写则使用原创短句。同一天语录不变（换库除外）。语录会显示给其他能使用插件的人，请勿填入隐私。"
+        },
+        "ja": {
+          "label": "自分の言葉",
+          "help": "| で区切る。内蔵の言葉の代わりに使い、最大 128 件、それぞれ 120 文字まで。空欄なら内蔵の言葉を使う。リストを変えない限り、同じ日は同じ言葉。プラグインを使える人全員に見えるので、個人的な内容は入れないこと。"
+        }
+      },
       "default": ""
     }
   ]
