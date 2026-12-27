@@ -1,4 +1,4 @@
-package main
+package forecast
 
 import (
 	"context"
@@ -49,7 +49,7 @@ func TestChineseCityForecastAcrossLocalYearBoundary(t *testing.T) {
 			return nil
 		}
 	}
-	result, err := newPlugin(fetch).Commands[0].Run(t.Context(), "北京市", plugin.Scope{})
+	result, err := New(fetch).Commands[0].Run(t.Context(), "北京市", plugin.Scope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestChineseCityForecastAcrossLocalYearBoundary(t *testing.T) {
 }
 
 func TestAmbiguousPlaceWaitsForLocationNumber(t *testing.T) {
-	p := newPlugin(func(_ context.Context, address string, dst any) error {
+	p := New(func(_ context.Context, address string, dst any) error {
 		u, err := url.Parse(address)
 		if err != nil {
 			t.Fatal(err)
@@ -97,7 +97,7 @@ func TestAmbiguousPlaceWaitsForLocationNumber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertContains(t, result.Text, "找到多个地点", "/天气 #2988507：巴黎，法国", "/天气 #4717560：Paris，得克萨斯州，美国")
+	assertContains(t, result.Text, "找到多个地点", "/weather #2988507：巴黎，法国", "/weather #4717560：Paris，得克萨斯州，美国")
 	if strings.Contains(result.Text, "实况") {
 		t.Fatalf("ambiguous location unexpectedly has a forecast: %s", result.Text)
 	}
@@ -109,7 +109,7 @@ func TestAmbiguousPlaceWaitsForLocationNumber(t *testing.T) {
 }
 
 func TestChineseQualifierAndMissingCoordinates(t *testing.T) {
-	p := newPlugin(func(_ context.Context, address string, dst any) error {
+	p := New(func(_ context.Context, address string, dst any) error {
 		u, err := url.Parse(address)
 		if err != nil {
 			t.Fatal(err)
@@ -127,7 +127,7 @@ func TestChineseQualifierAndMissingCoordinates(t *testing.T) {
 }
 
 func TestInvalidWeatherQueryDoesNotCallProvider(t *testing.T) {
-	p := newPlugin(func(context.Context, string, any) error {
+	p := New(func(context.Context, string, any) error {
 		t.Fatal("provider called for invalid input")
 		return nil
 	})

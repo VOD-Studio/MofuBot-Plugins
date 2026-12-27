@@ -13,6 +13,46 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 )
 
+func TestCommandNamespace(t *testing.T) {
+	if err := checkCommands([]plugin.CommandInfo{{Name: "bili_updates", Aliases: []string{"updates2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []plugin.CommandInfo{
+		{Name: "中文"},
+		{Name: "bili", Aliases: []string{"动态"}},
+		{Name: "bili", Aliases: []string{"bili"}},
+		{Name: "other", Aliases: []string{"bili_list"}},
+		{Name: "/watchlist"},
+		{Name: "watch list"},
+		{Name: "1watch"},
+	} {
+		if err := checkCommands([]plugin.CommandInfo{{Name: "bili_list"}, cmd}); err == nil {
+			t.Errorf("接受了无效或冲突的命令：%v", cmd)
+		}
+	}
+}
+
+func TestPluginLayoutRejectsFlatBusinessFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "quote"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"main.go", "main_test.go", "internal/quote/quote.go"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkLayout(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "quote.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLayout(root); err == nil {
+		t.Fatal("业务文件不应直接放在插件根目录")
+	}
+}
+
 func TestVersionOrder(t *testing.T) {
 	old, err := version("1.9.99")
 	if err != nil {

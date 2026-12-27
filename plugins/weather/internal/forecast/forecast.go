@@ -1,4 +1,4 @@
-package main
+package forecast
 
 import (
 	"context"
@@ -11,8 +11,10 @@ import (
 	"time"
 )
 
-const forecastAPI = "https://api.open-meteo.com/v1/forecast"
-const currentTimeLayout = "2006-01-02T15:04"
+const (
+	forecastAPI       = "https://api.open-meteo.com/v1/forecast"
+	currentTimeLayout = "2006-01-02T15:04"
+)
 
 type forecast struct {
 	Current struct {
