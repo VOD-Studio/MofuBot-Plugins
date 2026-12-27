@@ -42,6 +42,9 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(target, "weather"), []byte(target), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(target, "weather.cdx.json"), []byte("SBOM "+target), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var buf bytes.Buffer
 	if err := pack(&buf, work, plugin.Manifest{ID: "weather", Command: []string{"./plugin"}}); err != nil {
@@ -74,7 +77,10 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 	for _, platform := range targets {
 		cmd := manifest.Platforms[platform]
 		if len(cmd) != 1 || string(read(filepath.Clean(cmd[0]))) != platform {
-			t.Errorf("%s 没有正确的程序：%v", platform, cmd)
+			t.Fatalf("%s 没有正确的程序：%v", platform, cmd)
+		}
+		if string(read(filepath.Clean(cmd[0])+".cdx.json")) != "SBOM "+platform {
+			t.Errorf("%s 的依赖清单和程序不匹配", platform)
 		}
 	}
 }

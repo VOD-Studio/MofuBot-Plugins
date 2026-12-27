@@ -72,7 +72,7 @@ func manifests(newOnly bool) ([]plugin.Manifest, error) {
 	return list, nil
 }
 
-// 同一版本只认已发布的包。比较本插件和它实际用到的仓库内公共包，测试、文档不触发发版。
+// 只比较插件实际引用的代码、嵌入文件和外部模块，其他插件的依赖升级不影响这个版本。
 func published(id string, next [3]int) (bool, error) {
 	prefix := id + "/v"
 	tags, err := exec.Command("git", "tag", "--list", prefix+"*").Output()
@@ -95,13 +95,39 @@ func published(id string, next [3]int) (bool, error) {
 	if tag == "" {
 		return false, nil
 	}
-	paths, err := exec.Command("go", "list", "-deps", "-f", `{{if .Module}}{{if .Module.Main}}{{.Dir}}{{end}}{{end}}`, "./plugins/"+id).Output()
+	const inputs = `{{with .Module}}{{if .Main}}dir {{$.Dir}}
+{{range $.EmbedFiles}}file {{$.Dir}}/{{.}}
+{{end}}{{else}}sum {{.Path}} {{.Version}} {{.Sum}}
+{{end}}{{end}}`
+	list := exec.Command("go", "list", "-deps", "-f", inputs, "./plugins/"+id)
+	list.Env = append(os.Environ(), "CGO_ENABLED=0")
+	list.Stderr = os.Stderr
+	paths, err := list.Output()
 	if err != nil {
 		return false, err
 	}
-	args := []string{"diff", "--quiet", "refs/tags/" + tag, "--", "plugins/" + id + "/plugin.json", ":(exclude)**/*_test.go"}
-	for dir := range strings.SplitSeq(strings.TrimSpace(string(paths)), "\n") {
-		args = append(args, filepath.Join(dir, "*.go"))
+	ref := "refs/tags/" + tag
+	old, err := exec.Command("git", "show", ref+":go.sum").Output()
+	if err != nil {
+		return false, err
+	}
+	sums := make(map[string]bool)
+	for line := range strings.SplitSeq(string(old), "\n") {
+		sums[line] = true
+	}
+	args := []string{"diff", "--quiet", ref, "--", "plugins/" + id + "/plugin.json", ":(exclude)**/*_test.go"}
+	for line := range strings.SplitSeq(string(paths), "\n") {
+		kind, value, _ := strings.Cut(line, " ")
+		switch kind {
+		case "dir":
+			args = append(args, filepath.Join(value, "*.go"))
+		case "file":
+			args = append(args, value)
+		case "sum":
+			if !sums[value] {
+				return false, fmt.Errorf("%s 的依赖已变化，请提高 plugin.json 的版本号：%s", id, value)
+			}
+		}
 	}
 	if err := exec.Command("git", args...).Run(); err != nil {
 		var exit *exec.ExitError

@@ -46,6 +46,13 @@ func build(newOnly bool) error {
 	}
 	var sums strings.Builder
 	if len(list) != 0 {
+		// 仅在真正打包时准备工具，按最终二进制生成各平台清单，不包含测试和开发依赖。
+		install := exec.Command("go", "install", "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0")
+		install.Env = append(os.Environ(), "GOBIN="+work)
+		install.Stderr = os.Stderr
+		if err := install.Run(); err != nil {
+			return fmt.Errorf("准备 SBOM 工具：%w", err)
+		}
 		for _, platform := range targets {
 			goos, arch, _ := strings.Cut(platform, "/")
 			out := filepath.Join(work, platform)
@@ -58,6 +65,15 @@ func build(newOnly bool) error {
 			cmd.Stderr = os.Stderr
 			if err := cmd.Run(); err != nil {
 				return fmt.Errorf("%s: %w", platform, err)
+			}
+			for _, m := range list {
+				binary := filepath.Join(out, m.ID)
+				bom := exec.Command(filepath.Join(work, "cyclonedx-gomod"), "bin", "-json", "-noserial", "-notimestamp",
+					"-std", "-version", m.Version, "-output", binary+".cdx.json", binary)
+				bom.Stderr = os.Stderr
+				if err := bom.Run(); err != nil {
+					return fmt.Errorf("%s %s SBOM：%w", m.ID, platform, err)
+				}
 			}
 		}
 	}
@@ -111,7 +127,11 @@ func pack(dst io.Writer, work string, m plugin.Manifest) error {
 	for _, target := range targets {
 		name := "plugin-" + strings.ReplaceAll(target, "/", "-")
 		m.Platforms[target] = []string{"./" + name}
-		if err := add(name, filepath.Join(work, target, m.ID), 0o755); err != nil {
+		binary := filepath.Join(work, target, m.ID)
+		if err := add(name, binary, 0o755); err != nil {
+			return err
+		}
+		if err := add(name+".cdx.json", binary+".cdx.json", 0o644); err != nil {
 			return err
 		}
 	}
