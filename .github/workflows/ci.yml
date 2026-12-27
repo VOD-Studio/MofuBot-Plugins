@@ -15,10 +15,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  checks:
+    name: Check workflows and dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make check audit
+
   build:
     name: Test and package
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -26,13 +40,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-      - run: make ci
+      - *setup-go
+      - run: make test preview
+      - name: Validate the complete catalog without writing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make catalog
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
-        if: github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
+        if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
         with:
           name: packages-${{ github.run_attempt }}
           path: |
@@ -44,58 +60,103 @@ jobs:
 
   gate:
     name: CI OK
-    needs: build
+    needs: [checks, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions: {}
     steps:
-      - run: test "$RESULT" = success
+      - name: Require both checks
         env:
-          RESULT: ${{ needs.build.result }}
+          CHECKS: ${{ needs.checks.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          printf '检查与扫描：%s  \n测试与打包：%s\n' "$CHECKS" "$BUILD" >> "$GITHUB_STEP_SUMMARY"
+          [[ $CHECKS == success && $BUILD == success ]]
 
   publish:
-    name: Publish releases and catalog
+    name: Verify and publish plugin releases
     needs: [build, gate]
     if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      pages: write
-      id-token: write
+    timeout-minutes: 10
     concurrency:
       group: plugin-releases
+      queue: max
       cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}index.json
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    outputs:
+      catalog: ${{ steps.catalog.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Require the verified build artifact
+        env:
+          ID: ${{ needs.build.outputs.artifact }}
+        run: '[[ $ID =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
           path: dist
           digest-mismatch: error
-      - name: Publish verified packages from current main
-        id: publish
+      - name: Recheck packages before signing
+        run: bash scripts/release.sh --preview
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: hashFiles('dist/*.zip') != ''
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Publish drafts and assemble the complete catalog
+        id: catalog
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [[ $current != "$GITHUB_SHA" ]]; then
-            echo '已有更新的提交，跳过本次发布。'
-            exit 0
-          fi
           bash scripts/release.sh --publish
-          echo 'ready=true' >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
-        if: steps.publish.outputs.ready == 'true'
+          echo "name=catalog-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
+          subject-path: dist/pages/index.json
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          name: ${{ steps.catalog.outputs.name }}
           path: dist/pages
-      - id: deploy
-        if: steps.publish.outputs.ready == 'true'
+          retention-days: 14
+
+  deploy:
+    name: Deploy the current catalog
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: plugin-pages
+      queue: max
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}index.json
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Skip stale catalogs, including old reruns
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ $head == "$GITHUB_SHA" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '主分支已更新，保留已发布的版本，不回退市场目录。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - id: pages
+        if: steps.current.outputs.ready == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: ${{ needs.publish.outputs.catalog }}

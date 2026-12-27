@@ -1,7 +1,7 @@
 {
 	"id": "exchange",
 	"name": "汇率",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "按 Frankfurter 最新参考汇率换算金额，并注明汇率日期。",
 	"author": "MofuBot",
 	"protocol": 1,

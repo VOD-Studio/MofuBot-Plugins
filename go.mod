@@ -1,6 +1,6 @@
 module github.com/VOD-Studio/mofubot-plugins
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/6tail/lunar-go v1.4.8

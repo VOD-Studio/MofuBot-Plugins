@@ -2,7 +2,7 @@
   "id": "trending",
   "name": "热榜",
   "description": "查询 Hacker News 热门帖子和中文维基百科热门条目。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "MofuBot",
   "protocol": 1,
   "command": ["./plugin"]

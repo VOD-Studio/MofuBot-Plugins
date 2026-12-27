@@ -2,7 +2,7 @@
   "id": "hitokoto",
   "name": "每日一言",
   "description": "每天读一句原创短句或自选语录，不依赖网络。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "MofuBot",
   "protocol": 1,
   "command": ["./plugin"],
