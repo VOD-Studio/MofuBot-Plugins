@@ -2,7 +2,7 @@
   "id": "rss",
   "name": "订阅",
   "description": "按白名单查看 RSS 和 Atom 的最新文章，不主动推送。",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "MofuBot",
   "protocol": 1,
   "command": ["./plugin"],

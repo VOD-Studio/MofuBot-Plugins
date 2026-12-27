@@ -2,7 +2,7 @@
   "id": "slacking",
   "name": "摸鱼日历",
   "description": "查看下班、周末和节假日倒计时，区分休息日与调休补班。",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "MofuBot",
   "protocol": 1,
   "command": ["./plugin"],

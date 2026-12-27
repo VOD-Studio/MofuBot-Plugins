@@ -2,7 +2,7 @@
   "id": "bangumi",
   "name": "今日番剧",
   "description": "查询 Bangumi 官方放送表，支持今日或指定星期。",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "MofuBot",
   "protocol": 1,
   "command": ["./plugin"]

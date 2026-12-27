@@ -69,10 +69,21 @@ func build(newOnly bool) error {
 			for _, m := range list {
 				binary := filepath.Join(out, m.ID)
 				bom := exec.Command(filepath.Join(work, "cyclonedx-gomod"), "bin", "-json", "-noserial", "-notimestamp",
-					"-std", "-version", m.Version, "-output", binary+".cdx.json", binary)
-				bom.Stderr = os.Stderr
+					"-std", "-version", m.Version, "-output", binary+".bom", binary)
+				// bin 从环境取 PURL 的平台，不会从交叉编译的程序推断。
+				bom.Env, bom.Stderr = cmd.Env, os.Stderr
 				if err := bom.Run(); err != nil {
 					return fmt.Errorf("%s %s SBOM：%w", m.ID, platform, err)
+				}
+				// 保留工具名和版本，不把构建机上的工具二进制摘要写进分发包。
+				filter := exec.Command("jq", "-ceS", "del(.metadata.tools[].hashes)", binary+".bom")
+				filter.Stderr = os.Stderr
+				data, err := filter.Output()
+				if err != nil {
+					return fmt.Errorf("%s %s 整理 SBOM：%w", m.ID, platform, err)
+				}
+				if err := os.WriteFile(binary+".cdx.json", data, 0o644); err != nil {
+					return err
 				}
 			}
 		}
