@@ -79,7 +79,10 @@ for manifest in plugins/*/plugin.json; do
             (.platforms | keys == ["darwin/amd64","darwin/arm64","linux/amd64","linux/arm64"])' >/dev/null
         for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
             unzip -p "dist/$file" "plugin-$platform.cdx.json" |
-                jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' >/dev/null
+                jq -e --arg os "${platform%-*}" --arg arch "${platform#*-}" '
+                    .bomFormat == "CycloneDX" and (.components | length > 0) and
+                    all(.metadata.component, .components[];
+                        .purl | contains("?goarch=" + $arch + "&goos=" + $os + "&"))' >/dev/null
         done
     elif [[ $mode == --preview ]]; then
         continue
