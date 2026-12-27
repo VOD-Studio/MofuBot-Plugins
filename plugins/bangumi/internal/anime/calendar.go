@@ -199,9 +199,9 @@ func parseCalendarArgs(arg string, now time.Time) (calendarQuery, error) {
 	case 1:
 		return newCalendarQuery(fields[0], 1, now)
 	case 2:
-		page, err := strconv.ParseUint(fields[1], 10, strconv.IntSize-1)
-		if err == nil {
-			return newCalendarQuery(fields[0], int(page), now)
+		page, err := strconv.Atoi(fields[1])
+		if err == nil && fields[1][0] != '+' {
+			return newCalendarQuery(fields[0], page, now)
 		}
 	}
 	return calendarQuery{}, errCalendarArgs
