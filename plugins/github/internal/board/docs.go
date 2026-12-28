@@ -20,7 +20,7 @@ func (b *Board) docs(ctx context.Context, l lang) (ui.Nodes, error) {
 		return nil, err
 	}
 	out := ui.Nodes{ui.Text{Style: "note", Text: l.t("群里发 /docs 和问题，或直接问机器人，就从仓库的 README、文档、Wiki 和发布说明里找答案，并注明出处。文档里没有写的不会编。", "Send /docs with a question in a chat, or just ask the bot. It answers from the README, docs, wiki and release notes and names its sources. If the docs don't say, neither does it.", "グループで /docs と質問を送るか、ボットに直接聞くと、README、文書、Wiki、リリースノートから出典付きで答えます。書かれていないことは答えません。")}}
-	var rows []ui.ListItem
+	rows := make([]ui.ListItem, 0, len(set.Repos))
 	roomKeys := slices.Sorted(maps.Keys(set.Rooms))
 	roomNames := map[string]string{}
 	if len(roomKeys) > 0 {
