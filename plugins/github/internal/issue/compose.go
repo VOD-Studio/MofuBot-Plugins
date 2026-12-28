@@ -15,6 +15,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/redact"
 )
 
 const system = `你把群聊里的反馈整理成 GitHub issue 的草稿，给维护者看。
@@ -152,7 +153,7 @@ func (d *Desk) write(ctx context.Context, v *Draft, info Info) {
 	if len(info.Recent) > 0 {
 		b.WriteString("最近几个 issue 的标题，参考写法：\n")
 		for _, r := range info.Recent[:min(len(info.Recent), 8)] {
-			b.WriteString("- " + clip(r.Title, 100) + "\n")
+			b.WriteString("- " + clip(redact.Text(r.Title), 100) + "\n")
 		}
 	}
 	b.WriteString("\n聊天记录：\n" + v.transcript(d.zone) + "\n")
