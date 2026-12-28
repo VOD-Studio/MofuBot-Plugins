@@ -15,17 +15,31 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bash scripts/release-plan.sh --versions > "$work/next.json"
-jq -r --slurpfile old releases.json 'to_entries[] | select(.value != $old[0][.key]) | "- `\(.key)`：\($old[0][.key] // "首次发布") → **\(.value)**"' "$work/next.json" > "$work/list"
-[[ -s $work/list ]]
-title='chore(release): 发布待更新的官方插件'
+jq -es --slurpfile old releases.json '
+    map(select(.version != $old[0][.id]) | {id, version, min_mofubot, previous: $old[0][.id]})
+    | sort_by(.previous != null, .id) | select(length > 0)
+' plugins/*/plugin.json > "$work/changes.json"
+title=$(jq -r '
+    (map(select(.previous == null)) | length) as $new
+    | [if $new > 0 then "新增 \($new) 项" else empty end,
+       if length > $new then "更新 \(length - $new) 项" else empty end]
+    | "chore(release): 官方插件版本发布（\(join("，"))）"
+' "$work/changes.json")
 {
-    echo '合并后才会发布以下插件。后续合入的变更会自动汇总到此 PR，请勿直接修改发布分支。'
+    echo '## 版本变更'
     echo
-    cat "$work/list"
+    echo '| 插件 | 当前版本 | 发布版本 | 最低 MofuBot 版本 |'
+    echo '| --- | --- | --- | --- |'
+    jq -r '.[] | "| `\(.id)` | \(.previous // "首次发布") | \(.version) | \(.min_mofubot // "未指定") |"' "$work/changes.json"
     echo
-    echo '确认本批版本和最低宿主要求。若检查等待批准，请点击 **Approve and run workflows**，等最新提交的 **CI OK** 通过后再合并。'
+    echo '## 发布条件'
     echo
-    echo "基线：$GITHUB_SHA"
+    echo '- 核对发布版本及最低 MofuBot 版本要求。'
+    echo '- 最新提交须通过 **CI OK**。如需授权运行检查，请选择 **Approve and run workflows**。'
+    echo
+    echo '合并此 PR 将触发插件发布及市场目录更新。合并前，工作流会根据主分支自动更新发布清单。'
+    echo
+    echo "基线提交：$GITHUB_SHA"
 } > "$work/body"
 pulls=$(gh api -X GET "$api/pulls" -f state=open -f base=main -f "head=VOD-Studio:$branch")
 number=$(jq -er --arg bot "$bot" --arg repo "$repo" '
