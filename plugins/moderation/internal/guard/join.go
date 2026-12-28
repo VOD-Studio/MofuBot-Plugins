@@ -1,0 +1,346 @@
+package guard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/rules"
+	"github.com/VOD-Studio/mofubot/sdk/plugin"
+)
+
+const (
+	checkGrace   = 24 * time.Hour // 插件停了也不会把人一直关着
+	checkRelease = "release"
+	checkPassed  = "passed"
+	checkDone    = "done"
+)
+
+func (g *Guard) member(ctx context.Context, p plugin.MemberParams) error {
+	// 宿主在 Telegram 原生成员事件里补上这些身份。群还没有普通消息时，
+	// 或只在分话题的聊天室发过消息，ChatRooms 不一定已经列出主群。
+	if p.Person.Self || !strings.HasPrefix(p.Person.ID, "telegram:") || !strings.HasPrefix(p.Room.RoomID, "platform:") {
+		return nil
+	}
+	group := Group{p.Room.SiteID, p.Room.RoomID} // 进出的是整个群，不是哪个话题
+	switch p.Change {
+	case plugin.MemberJoined, plugin.MemberAnnounced:
+		g.policy.RLock()
+		defer g.policy.RUnlock()
+		set, _, err := g.Settings(ctx, group)
+		if err != nil || set.Off {
+			return err
+		}
+		if p.Change == plugin.MemberJoined {
+			key := group.person(p.Person.ID)
+			lock := g.checkLock(key)
+			lock.Lock()
+			defer lock.Unlock()
+			return g.joined(ctx, set, group, p)
+		}
+		return g.announced(ctx, set, group, p)
+	case plugin.MemberChanged:
+		// 别的管理员已主动修改身份或禁言时，不覆盖他做的决定。
+		if !p.Person.Manage && (p.By.ID == "" || p.By.Self || p.By.ID == p.Person.ID) {
+			return nil
+		}
+		fallthrough
+	case plugin.MemberLeft, plugin.MemberBanned:
+		g.policy.RLock()
+		defer g.policy.RUnlock()
+		key := group.person(p.Person.ID)
+		lock := g.checkLock(key)
+		lock.Lock()
+		defer lock.Unlock()
+		waiting, found, err := pending.Get(ctx, g.host, key)
+		if err != nil || !found {
+			return err
+		}
+		return g.finishCheck(ctx, key, waiting)
+	}
+	return nil
+}
+
+func (g *Guard) joined(ctx context.Context, set Settings, group Group, p plugin.MemberParams) error {
+	now := g.now()
+	if p.Person.Automated || p.Person.Manage {
+		return nil
+	}
+	var who Person
+	err := people.Update(ctx, g.host, group.person(p.Person.ID), func(v *Person) error {
+		// 管理员拉进来的、老成员和放行的人回来时不用再点。先记下原来的样子。
+		who = *v
+		if v.First == 0 {
+			v.First = now.Unix()
+		}
+		v.Joined, v.Seen, v.Name, v.Username = now.Unix(), now.Unix(), p.Person.Name, p.Person.Username
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !set.verifies() || who.Trusted || who.old(set, now) {
+		return nil
+	}
+	if p.By.ID != "" && p.By.ID != p.Person.ID && (p.By.Manage || g.manages(ctx, p.Room, p.By.ID)) {
+		return nil
+	}
+	key := group.person(p.Person.ID)
+	if _, found, err := pending.Get(ctx, g.host, key); found || err != nil {
+		return err
+	}
+	wait := time.Duration(set.CheckMinutes) * time.Minute
+	in := Pending{Group: group, Room: p.Room, RoomName: p.RoomName, Person: p.Person, Until: now.Add(wait).Unix(), Keep: set.CheckKeep, Resolution: checkRelease}
+	// 先留下恢复记录。只有禁言和按钮都成功，才开始等待验证。
+	if err := pending.Put(ctx, g.host, key, in); err != nil {
+		return err
+	}
+	err = g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: p.Room, Action: plugin.ModerateMute, Person: p.Person.ID, Seconds: int64((wait + checkGrace).Seconds())})
+	if errors.Is(err, plugin.ErrRefused) || errors.Is(err, plugin.ErrUnsupported) {
+		return errors.Join(err, g.finishCheck(ctx, key, in))
+	}
+	if err != nil {
+		return err
+	}
+	then := "否则会被移出群"
+	if set.CheckKeep {
+		then = "否则一直不能说话"
+	}
+	sent, err := g.host.ChatSend(ctx, plugin.ChatSendParams{Room: p.Room, Mentions: []plugin.ChatPerson{p.Person},
+		Text:    fmt.Sprintf("<@%s> 欢迎！%d 分钟内点一下下面的按钮，就可以说话了，%s。", p.Person.ID, set.CheckMinutes, then),
+		Buttons: [][]plugin.ChatButton{{{Text: "我不是机器人", Data: "j:" + p.Person.ID}}}})
+	if err == nil {
+		in.MessageID, in.Resolution = sent.MessageID, ""
+		err = pending.Put(ctx, g.host, key, in)
+	}
+	if err != nil {
+		// 没有地方可点，就不能关着他；解不开时保留恢复记录。
+		if in.MessageID != "" {
+			return errors.Join(err, g.cancelCheck(ctx, key, in))
+		}
+		return errors.Join(err, g.releaseCheck(ctx, key, in))
+	}
+	return nil
+}
+
+// pass 处理新人点的按钮。
+func (g *Guard) pass(ctx context.Context, p plugin.PressParams, person string) (plugin.PressResult, error) {
+	if person != p.Person.ID {
+		return plugin.PressResult{Toast: "这是给新来的人点的"}, nil
+	}
+	group := Group{p.Room.SiteID, p.GroupID}
+	key := group.person(person)
+	g.policy.RLock()
+	defer g.policy.RUnlock()
+	lock := g.checkLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	waiting, found, err := pending.Get(ctx, g.host, key)
+	if err != nil {
+		return plugin.PressResult{}, err
+	}
+	expired := plugin.PressResult{Toast: "已经过期了"}
+	if !found || waiting.MessageID == "" || waiting.MessageID != p.MessageID || g.now().Unix() >= waiting.Until ||
+		(waiting.Resolution != "" && waiting.Resolution != checkPassed) {
+		return expired, nil
+	}
+	set, _, err := g.Settings(ctx, group)
+	if err != nil {
+		return plugin.PressResult{}, err
+	}
+	if !set.verifies() || set.CheckKeep != waiting.Keep {
+		err := g.cancelCheck(ctx, key, waiting)
+		return expired, err
+	}
+	if waiting.Resolution != checkPassed {
+		waiting.Resolution = checkPassed // 解禁失败也不能再踢已按时点击的人。
+		if err := pending.Put(ctx, g.host, key, waiting); err != nil {
+			return plugin.PressResult{}, err
+		}
+	}
+	if err := g.releaseCheck(ctx, key, waiting); err != nil {
+		return plugin.PressResult{Toast: "没有解开，会再次尝试；也可以找管理员：" + clip(err.Error(), 100), Alert: true}, nil
+	}
+	return plugin.PressResult{Toast: "好了，可以说话了"}, nil
+}
+
+// overrideCheck 让显式处置覆盖旧验证，但不能让旧按钮解除新禁言。
+func (g *Guard) overrideCheck(ctx context.Context, group Group, person string, act func() error) error {
+	g.policy.RLock()
+	defer g.policy.RUnlock()
+	return g.overrideCheckLocked(ctx, group, person, act)
+}
+
+// 调用方已持有 policy 的读锁。
+func (g *Guard) overrideCheckLocked(ctx context.Context, group Group, person string, act func() error) error {
+	key := group.person(person)
+	lock := g.checkLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	before, found, err := pending.Get(ctx, g.host, key)
+	if err != nil {
+		return err
+	}
+	if !found || before.Resolution == checkDone {
+		return act()
+	}
+
+	// 先让旧按钮失效；处置成功但之后无法写存储时，旧按钮也不能解开新禁言。
+	closed := before
+	closed.Resolution = checkDone
+	if err := pending.Put(ctx, g.host, key, closed); err != nil {
+		return err
+	}
+	err = act()
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err != nil {
+		// 只有明确没执行才恢复。例如封禁成功、宿主清理历史失败时，旧按钮仍须失效。
+		if errors.Is(err, plugin.ErrRefused) || errors.Is(err, plugin.ErrUnsupported) {
+			return errors.Join(err, pending.Put(finish, g.host, key, before))
+		}
+		return err
+	}
+	warn("没有清理被替代的新人验证", g.finishCheck(finish, key, closed))
+	return nil
+}
+
+func (g *Guard) finishCheck(ctx context.Context, key string, p Pending) error {
+	if err := pending.Delete(ctx, g.host, key); err != nil {
+		p.Resolution = checkDone // 已处理，不因清理失败再重做平台操作。
+		return errors.Join(err, pending.Put(ctx, g.host, key, p))
+	}
+	g.unsay(ctx, p)
+	return nil
+}
+
+func (p Pending) muteEnded(now time.Time) bool {
+	return now.Unix() >= p.Until+int64(checkGrace/time.Second)
+}
+
+func (g *Guard) releaseCheck(ctx context.Context, key string, p Pending) error {
+	if !p.muteEnded(g.now()) {
+		if err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: p.Room, Action: plugin.ModerateUnmute, Person: p.Person.ID}); err != nil {
+			return err
+		}
+	}
+	warn("没有清理已解开的新人验证", g.finishCheck(ctx, key, p))
+	return nil
+}
+
+func (g *Guard) cancelCheck(ctx context.Context, key string, p Pending) error {
+	p.Resolution = checkRelease
+	if err := pending.Put(ctx, g.host, key, p); err != nil {
+		return err
+	}
+	return g.releaseCheck(ctx, key, p)
+}
+
+// expire 处理过期验证，也重试没有解开的临时禁言。
+func (g *Guard) expire(ctx context.Context) {
+	now := g.now().Unix()
+	active := map[Group]Settings{}
+	err := each(ctx, g, pending, "", func(e plugin.Entry[Pending]) bool {
+		p := e.Value
+		if p.Resolution == "" && now < p.Until {
+			set, ok := active[p.Group]
+			if !ok {
+				var err error
+				set, _, err = g.Settings(ctx, p.Group)
+				if err != nil {
+					warn("没有读到新人验证规则", err)
+					return ctx.Err() == nil
+				}
+				active[p.Group] = set
+			}
+			if set.verifies() && set.CheckKeep == p.Keep {
+				return true
+			}
+		}
+		warn("没有处理完新人验证", g.settleCheck(ctx, e.Key))
+		return ctx.Err() == nil
+	})
+	warn("没有读到等待验证的人", err)
+}
+
+func (g *Guard) settleCheck(ctx context.Context, key string) error {
+	g.policy.RLock()
+	defer g.policy.RUnlock()
+	lock := g.checkLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	p, found, err := pending.Get(ctx, g.host, key)
+	if err != nil || !found {
+		return err
+	}
+	now := g.now()
+	if p.Resolution == checkDone || p.muteEnded(now) {
+		return g.finishCheck(ctx, key, p)
+	}
+	if p.Resolution != "" {
+		return g.releaseCheck(ctx, key, p)
+	}
+	set, _, err := g.Settings(ctx, p.Group)
+	if err != nil {
+		return err
+	}
+	if !set.verifies() || set.CheckKeep != p.Keep {
+		return g.cancelCheck(ctx, key, p)
+	}
+	if now.Unix() < p.Until {
+		return nil
+	}
+	who, _, err := people.Get(ctx, g.host, key)
+	if err != nil {
+		return err
+	}
+	if who.Trusted {
+		return g.cancelCheck(ctx, key, p)
+	}
+	list, err := g.host.ChatPeople(ctx, plugin.ChatPeopleParams{Room: p.Room, ID: p.Person.ID})
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 || list[0].Manage || list[0].Self || p.muteEnded(g.now()) {
+		return g.finishCheck(ctx, key, p)
+	}
+	// 超时处置只尝试一次：如果进程在平台返回前停下，恢复时只解禁，不再踢人。
+	p.Resolution = checkRelease
+	if err := pending.Put(ctx, g.host, key, p); err != nil {
+		return err
+	}
+	c := Case{Group: p.Group, Room: p.Room, RoomName: p.RoomName, At: now.Unix(), Kind: KindCheck, Person: p.Person, Action: Kick}
+	if p.Keep {
+		c.Action = Hold
+	}
+	g.apply(ctx, &c)
+	warn("没有写进记录", cases.Put(ctx, g.host, caseID(now), c))
+	if c.State == Failed {
+		return g.releaseCheck(ctx, key, p)
+	}
+	return g.finishCheck(ctx, key, p)
+}
+
+// announced 处理群里“某人加入了群组”那条消息，不少广告就写在名字里。
+func (g *Guard) announced(ctx context.Context, set Settings, group Group, p plugin.MemberParams) error {
+	ad := rules.AdName(set.rules(), p.Person.Name)
+	if p.MessageID == "" || p.Person.Manage || set.Notices == NoticeKeep || set.Notices == NoticeAds && !ad {
+		return nil
+	}
+	c := Case{Group: group, Room: p.Room, RoomName: p.RoomName, At: g.now().Unix(), Kind: KindName, Person: p.Person, MessageID: p.MessageID, Action: Delete, State: Trial}
+	if ad {
+		c.Hits = []rules.Hit{{Rule: rules.Name, Detail: p.Person.Name, Score: 2}}
+	}
+	if set.Enforce {
+		c.State = Done
+		if err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: p.Room, Action: plugin.ModerateDelete, MessageIDs: []string{p.MessageID}}); err != nil {
+			c.State, c.Note = Failed, err.Error()
+		}
+	}
+	if !ad && c.State != Failed {
+		return nil // 正常的进群提示删掉就好，不用记
+	}
+	return cases.Put(ctx, g.host, caseID(g.now()), c)
+}

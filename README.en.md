@@ -42,6 +42,7 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 | [Anime Tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress, public Bilibili posts and optional scheduled push alerts in a single plugin. |
 | [Meme Wiki](plugins/meme) | Say "奇变偶不变" directly or `/meme 四川芬达` | Direct call-and-response replies, room-isolated custom catchphrases taught by site admins, natural overheard boosts on MofuBot 0.2.27+ and Chinese slang lookups. |
 | [Daily Check-in](plugins/checkin) | `/checkin`, `/rank`, `/stamps` | Daily check-in points, room leaderboard and monthly stamp calendar. Works offline. |
+| [Group moderation](#group-moderation) | `/report`, `/ban`, `/mute 2h`, `/kick`, `/pardon` | For Telegram groups: stops ads, checks newcomers and takes reports, with a log you can undo from. Only takes notes at first. Needs MofuBot 0.2.35+ |
 | [Room Polls](plugins/poll) | `/poll`, `/vote`, `/endpoll` | Start multi-option polls, tally votes and announce results in chat rooms. Works offline. |
 | [Room Raffles](plugins/raffle) | `/raffle`, `/join`, `/pickwinner` | Run room giveaways with ticket numbers and random winner draws. Works offline. |
 | [Title Quiz](plugins/quiz) | `/quiz`, `/answer` | Guess-the-title quiz generated from public content on the connected site. |
@@ -115,6 +116,28 @@ If Bangumi is unavailable, `/bangumi` reports why and connects directly to Bilib
 
 Search terms and subject IDs go to Bangumi. Episode lookup also sends the number watched as an offset. Bilibili receives the public creator UID without login credentials and may rate-limit anonymous access. An administrator may instead set `rsshub_base_url` to a trusted public HTTPS instance serving `/bilibili/user/dynamic/<UID>`. Use only authorized public sources, without credentials in the URL. Both Bilibili modes use direct connections without a proxy.
 
+## Group moderation
+
+For Telegram groups only. Needs MofuBot 0.2.35 or later.
+
+1. In Telegram, make the bot an admin who can delete messages and ban users. In MofuBot, turn on speaking in groups for that account, or it can't see group messages.
+2. Install and enable the plugin for that group. Each admin has to message the bot once before it can send them reports.
+3. Open **Group moderation** and watch the log for a few days. During a **trial run**, automatic rules only log what they would do. Ads and join timeouts do not trigger penalties. When nothing is flagged by mistake, choose **Start for real** under **Rules**.
+
+| What | How |
+| --- | --- |
+| Spotting ads | Looks at text, names, forwards, quotes, links, buttons, polls and contact cards, including split-up words, look-alike letters, QR codes in pictures and messages edited into ads. One suspicious word is never enough |
+| Who is left alone | Owners, admins, people you trust, and members who have been around for 7 days and 20 messages. GitHub and other common links are allowed |
+| What happens | First time: delete. Second: mute for a day. Third: mute until an admin decides on a ban. All of it can be changed |
+| Join check | Off by default. Newcomers press a button within 5 minutes before they can talk. Those who don't are removed and may rejoin |
+| Reports | Reply to a message with `/report`. The bot tells you whether an admin received the report. Repeated reports of the same message do not trigger repeated alerts |
+| Admin commands | Reply to a message or add `@username`: `/mute 2h`, `/ban`, `/ban 7d`, `/kick`, and `/pardon` to lift mutes and bans |
+
+If a username cannot be verified, reply to the original message. You can also lift a restriction with the ID from the receipt or log, e.g. `/pardon telegram:123456`. If only one restriction was lifted, retry the remaining action.
+
+**A ban makes everything the person said in the group disappear, and lifting it doesn't bring it back.** That's how Telegram works, so nobody is banned automatically by default. Deleted messages can't be restored either. Undo only lifts mutes and bans.
+
+The log keeps names and the first 300 characters of a message for 90 days. The plugin makes no network requests of its own. With the optional model permission, pictures from people who aren't long-time members go to your configured vision model, up to 50 per group per day, which costs money. Without it, only QR codes are read, on your own machine, using [gozxing](https://github.com/makiuchi-d/gozxing). Replies in chat are in Chinese.
 ## Configuration and data
 
 **Daily Rhythm** defaults to `Asia/Shanghai` and a standard schedule, with early and late options. Set colds to `auto` for occasional episodes, `off` to disable them, or a local start date such as `2026-12-01` (sore throat on day one, rest on day two, recovering on day three, back to normal on day four). On MofuBot 0.2.27+ it exposes lazy state snapshots that lower unsolicited group chat during sleep and feed energy and voice cues into dynamic speech while keeping DMs, mentions and admin actions responsive; older hosts automatically receive the conversation context fallback. It runs locally per site and persona ID without reading chat history or adding an admin page.

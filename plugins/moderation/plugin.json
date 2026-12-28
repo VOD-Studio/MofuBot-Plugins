@@ -1,0 +1,61 @@
+{
+  "id": "moderation",
+  "name": "Group Moderation",
+  "version": "1.0.0",
+  "description": "Stops ads in Telegram groups, checks newcomers, takes reports, and mutes or bans when you say so. Starts with a trial run that only takes notes.",
+  "locales": {
+    "zh": {
+      "name": "群管理",
+      "description": "管 Telegram 群：拦广告、验证新人、收举报，也能禁言、踢人和封禁。刚装上时只记录，不动手。"
+    },
+    "ja": {
+      "name": "グループ管理",
+      "description": "Telegram グループの広告を止め、新人を確認し、通報を受け付けます。ミュート、退出、BAN も可能。最初は記録だけの試運転です。"
+    }
+  },
+  "icon": "eye",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": ["./plugin"],
+  "min_mofubot": "0.2.35",
+  "requires": ["storage/1", "ui.tree/1", "background/1", "health/1", "chat/1", "moderation/1"],
+  "permissions": [
+    {
+      "id": "storage",
+      "reason": "Keeps the rules, the log and when people joined.",
+      "locales": { "zh": "保存规则、处罚记录和大家进群的时间。", "ja": "ルール、記録、参加した日時を保存します。" }
+    },
+    {
+      "id": "chat.read",
+      "reason": "Checks each group message for ads and sees who joins.",
+      "locales": { "zh": "检查群里的每条消息是不是广告，看谁进了群。", "ja": "グループの発言が広告でないか確認し、参加した人を見ます。" }
+    },
+    {
+      "id": "chat.send",
+      "reason": "Sends the join check, and tells admins about reports.",
+      "locales": { "zh": "发入群验证的按钮，把举报和处罚告诉管理员。", "ja": "参加確認のボタンを送り、通報や対処を管理者に知らせます。" }
+    },
+    {
+      "id": "chat.moderate",
+      "reason": "Deletes ads, mutes, removes and bans. Never touches owners or admins.",
+      "locales": { "zh": "删广告、禁言、踢人和封禁。群主和管理员动不了。", "ja": "広告の削除、ミュート、退出、BAN。オーナーと管理者には使えません。" }
+    },
+    {
+      "id": "models",
+      "optional": true,
+      "reason": "Reads the text in pictures from people who aren't long-time members, up to a daily limit. Costs one vision model call each.",
+      "locales": { "zh": "读不熟的人发的图片里的字，每天有上限。每张调用一次看图的模型，会花钱。", "ja": "古参でない人の画像の文字を読みます。1 日の上限あり。1 枚ごとに画像モデルを 1 回使います。" }
+    }
+  ],
+  "ui": [
+    {
+      "id": "desk",
+      "at": "app",
+      "audience": "admin",
+      "title": "Group moderation",
+      "locales": { "zh": "群管理", "ja": "グループ管理" },
+      "icon": "eye"
+    }
+  ]
+}

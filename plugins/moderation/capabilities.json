@@ -1,0 +1,50 @@
+{
+  "commands": [
+    {
+      "name": "report",
+      "description": "Reply to a message to report it to the group admins",
+      "locales": {
+        "ja": "メッセージに返信して管理者に通報",
+        "zh": "回复一条消息，向管理员举报"
+      }
+    },
+    {
+      "name": "ban",
+      "description": "Group admins: reply to a message to ban its sender, e.g. /ban or /ban 7d",
+      "locales": {
+        "ja": "グループ管理者用：返信した相手を BAN。例 /ban、/ban 7d",
+        "zh": "群管理员用：回复一条消息封禁对方，例如 /ban 或 /ban 7d"
+      }
+    },
+    {
+      "name": "mute",
+      "description": "Group admins: reply to a message to mute its sender, e.g. /mute 2h",
+      "locales": {
+        "ja": "グループ管理者用：返信した相手をミュート。例 /mute 2h",
+        "zh": "群管理员用：回复一条消息禁言对方，例如 /mute 2h"
+      }
+    },
+    {
+      "name": "kick",
+      "description": "Group admins: reply to a message to remove its sender, who can rejoin",
+      "locales": {
+        "ja": "グループ管理者用：返信した相手を退出させる。再参加は可能",
+        "zh": "群管理员用：回复一条消息把对方移出群，还能再进来"
+      }
+    },
+    {
+      "name": "pardon",
+      "description": "Group admins: reply to a message, enter @username, or use the Telegram ID from a case to lift a ban or mute",
+      "locales": {
+        "ja": "グループ管理者用：返信、@ユーザー名、または処分記録の Telegram ID でミュートと BAN を解除",
+        "zh": "群管理员用：回复一条消息、写 @用户名或处罚记录里的 Telegram 编号，解除禁言和封禁"
+      }
+    }
+  ],
+  "hooks": [
+    "message",
+    "member",
+    "press"
+  ],
+  "health": true
+}

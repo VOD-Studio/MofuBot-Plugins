@@ -1,0 +1,8 @@
+{
+  "1.0.0": {
+    "en": "Stops ads, checks newcomers, takes reports and keeps a log you can undo from. Starts with a trial run",
+    "zh": "拦广告、验证新人、收举报，处罚都有记录，可以撤销。先试运行，只记录",
+    "ja": "広告の防止、新人の確認、通報の受付。対処は記録され、取り消せます。最初は試運転",
+    "min_mofubot": "0.2.35"
+  }
+}
