@@ -62,10 +62,13 @@ type view struct {
 	State string `json:"state,omitempty"`
 	Page  int    `json:"page,omitempty"`
 	// Mode 是 commenting 时，Text 是等着确认的评论，By 是写它的人。
-	Mode string    `json:"mode,omitempty"`
-	Text string    `json:"text,omitempty"`
-	By   string    `json:"by,omitempty"`
-	At   time.Time `json:"at"`
+	Mode string `json:"mode,omitempty"`
+	Text string `json:"text,omitempty"`
+	By   string `json:"by,omitempty"`
+	// Mark 写进评论里，Tried 是开始发表的时间。没有回音时再点，先按这两样找有没有发出去。
+	Mark  string    `json:"mark,omitempty"`
+	Tried time.Time `json:"tried,omitzero"`
+	At    time.Time `json:"at"`
 	// Card 是消息编号，Room 是哪个群。按钮要对得上才算。
 	Card string         `json:"card,omitempty"`
 	Room plugin.RoomRef `json:"room"`
@@ -301,6 +304,7 @@ func (f *Follow) Message(ctx context.Context, p plugin.MessageParams) (plugin.Me
 		return plugin.MessageResult{}, err
 	}
 	v.Mode, v.By, v.Text = commenting, m.Sender.ID, redact.Text(issue.Clip(text, 3000))
+	v.Mark, v.Tried = strings.ToLower(rand.Text()), time.Time{}
 	f.later(ctx, func(ctx context.Context) error { return f.update(ctx, id, v, set) })
 	return plugin.MessageResult{Handled: true}, nil
 }
@@ -397,11 +401,8 @@ func (f *Follow) act(ctx context.Context, what, id string, v view, set issue.Set
 			free()
 			return plugin.PressResult{Toast: "请写评论的人自己点"}, true, nil
 		}
-		text := v.Text
-		run = func(ctx context.Context) error {
-			_, err := f.Desk.GitHub.Comment(ctx, v.Repo, v.Number, issue.Calm(text)+"\n\n<!-- mofubot-comment -->")
-			return err
-		}
+		draft := v
+		run = func(ctx context.Context) error { return f.publish(ctx, id, draft) }
 	case "done", "wont", "open":
 		target, why := "closed", "completed"
 		if what == "wont" {
@@ -415,7 +416,7 @@ func (f *Follow) act(ctx context.Context, what, id string, v view, set issue.Set
 			return err
 		}
 	}
-	v.Mode, v.Text, v.By = viewing, "", ""
+	v.clear()
 	f.later(ctx, func(ctx context.Context) error {
 		defer free()
 		if err := run(ctx); err != nil {
@@ -425,6 +426,33 @@ func (f *Follow) act(ctx context.Context, what, id string, v view, set issue.Set
 		return f.update(ctx, id, v, set)
 	})
 	return plugin.PressResult{Toast: toast}, true, nil
+}
+
+func (v *view) clear() { v.Mode, v.Text, v.By, v.Mark, v.Tried = viewing, "", "", "", time.Time{} }
+
+// publish 发表等着确认的评论。写进去却没有回音，或者卡片没更新成时，再点一次也不会发两份。
+func (f *Follow) publish(ctx context.Context, id string, v view) error {
+	mark := "<!-- mofubot-comment: " + v.Mark + " -->"
+	sent := false
+	if !v.Tried.IsZero() {
+		list, err := f.Desk.GitHub.Comments(ctx, v.Repo, v.Number, v.Tried.Add(-time.Hour)) // 两边的时钟可能差一点
+		if err != nil {
+			return err
+		}
+		sent = slices.ContainsFunc(list, func(c gh.Issue) bool { return strings.Contains(c.Body, mark) })
+	} else {
+		v.Tried = f.Desk.Now()
+		if err := views.Put(ctx, f.host, id, v); err != nil {
+			return err
+		}
+	}
+	if !sent {
+		if _, err := f.Desk.GitHub.Comment(ctx, v.Repo, v.Number, issue.Calm(v.Text)+"\n\n"+mark); err != nil {
+			return err
+		}
+	}
+	v.clear()
+	return views.Put(ctx, f.host, id, v)
 }
 
 func failed(err error) string {

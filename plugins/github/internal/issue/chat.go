@@ -203,7 +203,11 @@ func (v *Draft) card() (string, [][]plugin.ChatButton) {
 		// 不在群里说是什么问题，免得提醒了别人。
 		return "收到了。这个问题要先由管理员看过，再决定怎么报告。", [][]plugin.ChatButton{{{Text: "不提了", Data: "drop:" + v.ID}}}
 	}
-	fmt.Fprintf(&b, "整理好了一份给 %s 的 issue：\n「%s」\n", v.Repo, v.Title)
+	title := v.Title
+	if title == "" {
+		title = "还没有标题"
+	}
+	fmt.Fprintf(&b, "整理好了一份给 %s 的 issue：\n「%s」\n", v.Repo, title)
 	who := v.People[v.Reporter]
 	if missing := v.asks(); len(missing) > 0 && v.Rounds < maxRounds {
 		b.WriteString("\n" + who.mention() + " 还缺这几项，直接回复这条消息就行：\n")
@@ -302,21 +306,16 @@ func (d *Desk) Message(ctx context.Context, p plugin.MessageParams) (plugin.Mess
 
 // supplement 收下补充的话和图。他知道这是给 issue 用的，不用再问愿不愿意。
 func (d *Desk) supplement(ctx context.Context, id string, m plugin.ChatMessage) error {
-	unlock, ok := d.lock(id)
-	for !ok { // 前一条还在处理
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
-		unlock, ok = d.lock(id)
+	unlock, err := d.wait(ctx, id)
+	if err != nil {
+		return err
 	}
 	defer unlock()
 	v, err := d.Get(ctx, id)
 	if err != nil || v.State != Open {
 		return err
 	}
-	known := v.party(m.Sender.ID) >= 0
+	known, gone := v.party(m.Sender.ID) >= 0, v.refused()
 	before := len(v.Media)
 	v.take([]plugin.ChatMessage{m})
 	d.fetch(ctx, &v, []plugin.ChatMessage{m})
@@ -328,6 +327,17 @@ func (d *Desk) supplement(ctx context.Context, id string, m plugin.ChatMessage) 
 		if !known {
 			i := x.join(m.Sender)
 			x.People[i].Consent = Agreed
+		}
+		if no := x.refused(); !slices.Equal(no, gone) {
+			// 处理的时候有人不愿意公开了：他的话不能放回来，各栏等重新整理。
+			stay := func(by int) bool { return x.People[by].Consent != Refused || slices.Contains(gone, x.People[by].Alias) }
+			x.Lines = slices.DeleteFunc(slices.Clone(v.Lines), func(l Line) bool { return !stay(l.By) })
+			x.Media = slices.DeleteFunc(slices.Clone(v.Media), func(m Media) bool { return !stay(m.By) })
+			x.Files = slices.DeleteFunc(slices.Clone(v.Files), func(f File) bool { return !stay(f.By) })
+			return nil
+		}
+		if i := x.party(m.Sender.ID); x.People[i].Consent == Refused {
+			x.People[i].Consent = Agreed // 之前的话已经去掉了，这次是自己补充的
 		}
 		x.Lines, x.Media, x.Files, x.Note, x.Seen = v.Lines, v.Media, v.Files, v.Note, v.Seen
 		if x.Values == nil {
@@ -389,10 +399,20 @@ func (d *Desk) Press(ctx context.Context, p plugin.PressParams) (plugin.PressRes
 			return plugin.PressResult{Toast: "没有用到你说的话，不用选"}, nil
 		}
 		if what == "no" {
-			d.later(ctx, id, func(ctx context.Context) error { return d.exclude(ctx, id, p.Person.ID) })
+			// 先记下来再答应他。已经开始提交的话来不及了，要如实说。
+			if err := d.Without(ctx, id, p.Person.ID); errors.Is(err, ErrClosed) {
+				return plugin.PressResult{Toast: "已经在提交了，来不及去掉"}, nil
+			} else if err != nil {
+				return plugin.PressResult{}, err
+			}
 			return plugin.PressResult{Toast: "好，不用你说的话和发的图"}, nil
 		}
-		if _, err := d.Edit(ctx, id, func(x *Draft) error { x.People[i].Consent = Agreed; return nil }); err != nil {
+		if _, err := d.Edit(ctx, id, func(x *Draft) error {
+			if x.People[i].Consent == "" {
+				x.People[i].Consent = Agreed
+			}
+			return nil
+		}); err != nil {
 			return plugin.PressResult{}, err
 		}
 		d.later(ctx, id, func(ctx context.Context) error { return d.show(ctx, id) })
@@ -407,42 +427,102 @@ func (d *Desk) Press(ctx context.Context, p plugin.PressParams) (plugin.PressRes
 	return plugin.PressResult{}, nil
 }
 
-// exclude 去掉一个人说的话和发的图，重新整理。反馈的人不愿意时整份放弃。
-func (d *Desk) exclude(ctx context.Context, id, person string) error {
-	unlock, ok := d.lock(id)
-	if !ok {
-		return errors.New("正在处理，稍后再试")
+// Without 去掉一个人说的话和发的图，再重新整理。先存下来再返回，之后不管提交还是补充，都不会再用到。
+// 去掉反馈的人时整份放弃。
+func (d *Desk) Without(ctx context.Context, id, person string) error {
+	v, err := d.Edit(ctx, id, func(x *Draft) error {
+		i := x.party(person)
+		if i < 0 {
+			return ErrGone
+		}
+		x.leave(i)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	d.later(ctx, id, func(ctx context.Context) error {
+		if v.State == Dropped {
+			err := d.show(ctx, id)
+			d.discard(ctx, v)
+			return err
+		}
+		return d.redo(ctx, id)
+	})
+	return nil
+}
+
+// leave 去掉一个人留下的东西。标题和各栏是用大家的话写的，也不能留。
+func (v *Draft) leave(i int) {
+	v.People[i].Consent = Refused
+	v.Lines = slices.DeleteFunc(v.Lines, func(l Line) bool { return l.By == i })
+	v.Media = slices.DeleteFunc(v.Media, func(m Media) bool { return m.By == i })
+	v.Files = slices.DeleteFunc(v.Files, func(f File) bool { return f.By == i })
+	v.Title, v.Values, v.Similar, v.Seen = "", nil, nil, nil
+	v.Note = "去掉了" + v.People[i].Alias + "说的话，要重新整理"
+	v.Sheet++
+	if i == v.Reporter || len(v.Lines) == 0 {
+		v.State, v.Title, v.Note = Dropped, "放弃的反馈", ""
+		v.forget()
+	}
+}
+
+// refused 列出不愿意公开的人。
+func (v *Draft) refused() []string {
+	var out []string
+	for _, p := range v.People {
+		if p.Consent == Refused {
+			out = append(out, p.Alias)
+		}
+	}
+	return out
+}
+
+// redo 用剩下的话重新整理。
+func (d *Desk) redo(ctx context.Context, id string) error {
+	unlock, err := d.wait(ctx, id)
+	if err != nil {
+		return err
 	}
 	defer unlock()
 	v, err := d.Get(ctx, id)
-	if err != nil {
+	if err != nil || v.State != Open {
 		return err
-	}
-	who := v.party(person)
-	if who < 0 || v.State != Open {
-		return nil
-	}
-	if who == v.Reporter {
-		return d.Drop(ctx, id)
 	}
 	info, err := d.Repo(ctx, v.Repo, false)
 	if err != nil {
-		return err
+		return errors.Join(err, d.update(ctx, id, func(x *Draft) { x.note("没有整理成，请自己填") }), d.show(ctx, id))
 	}
-	v.People[who].Consent = Refused
-	v.Lines = slices.DeleteFunc(v.Lines, func(l Line) bool { return l.By == who })
-	v.Media = slices.DeleteFunc(v.Media, func(m Media) bool { return m.By == who })
-	v.Files = slices.DeleteFunc(v.Files, func(f File) bool { return f.By == who })
-	if len(v.Lines) == 0 {
-		return d.Drop(ctx, id)
-	}
-	v.Note, v.Seen = "", nil
+	gone := v.refused()
+	v.Note = ""
 	d.write(ctx, &v, info)
-	v.note(v.People[who].Alias + "不愿意公开，已经去掉他说的话并重新整理，之前手动改过的要重新改")
-	v.Sheet++
+	if len(gone) > 0 {
+		v.note("去掉了" + strings.Join(gone, "、") + "说的话并重新整理，之前手动改过的要重新改")
+	}
 	v.trim(d, false)
-	if _, err := d.Edit(ctx, id, func(x *Draft) error { v.Card, v.Updated = x.Card, x.Updated; *x = v; return nil }); err != nil {
+	v.Similar = d.alike(ctx, v.Repo, v.Title, info)
+	_, err = d.Edit(ctx, id, func(x *Draft) error {
+		if !slices.Equal(x.refused(), gone) {
+			return errAgain
+		}
+		out := v
+		out.People = slices.Clone(v.People)
+		for i, p := range x.People {
+			if p.Consent != "" { // 整理的时候又有人回答了
+				out.People[i].Consent = p.Consent
+			}
+		}
+		out.Card, out.Updated, out.Target, out.Sheet = x.Card, x.Updated, x.Target, x.Sheet+1
+		*x = out
+		return nil
+	})
+	if errors.Is(err, errAgain) || errors.Is(err, ErrClosed) {
+		return nil // 又有人不愿意，他那次会再整理；或者已经放弃了
+	}
+	if err != nil {
 		return err
 	}
 	return d.show(ctx, id)
 }
+
+var errAgain = errors.New("又有人不愿意公开")
