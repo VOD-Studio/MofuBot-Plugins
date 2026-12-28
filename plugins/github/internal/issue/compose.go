@@ -325,7 +325,7 @@ func (v *Draft) plain(t form.Template, seed int) {
 	v.Form, v.Labels, v.Values = t, t.Labels, map[string]string{}
 	line := v.Lines[max(seed, 0)]
 	v.Seed, v.Reporter = line.ID, line.By
-	v.Title = heading(t.Title + Clip(line.Text, 60))
+	v.Title = heading(insert.ReplaceAllString(t.Title+Clip(line.Text, 60), ""))
 	var text strings.Builder
 	for _, l := range v.Lines {
 		if l.Text != "" {

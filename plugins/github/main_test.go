@@ -37,9 +37,14 @@ type hub struct {
 	comments []string
 	uploads  []string
 	// lose 为真时写进去了，但回应断在路上。
-	lose    bool
-	private bool
-	refuse  int
+	lose           bool
+	private        bool
+	refuse         int
+	uploadAttempts []string
+	rejectUpload   int
+	searches       []string
+	requests       int
+	beforeRepo     func()
 	// talk 是 issue 下面的评论。
 	talk     map[string][]gh.Issue
 	releases []gh.Release
@@ -135,6 +140,7 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		h.query = r.URL.Query().Get("q")
+		h.searches = append(h.searches, h.query)
 		h.mu.Unlock()
 		reply(w, map[string]any{"items": []gh.Issue{}})
 	})
@@ -220,6 +226,7 @@ type group struct {
 	// model 按提示词回答。
 	model   func(plugin.HostGenerateParams) string
 	prompts []string
+	images  [][]string
 	// shy 表示机器人不能私聊别人。
 	shy bool
 }
@@ -301,8 +308,10 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 var start = time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC) // 上海 14:00
 
 func said(id int, who, text string) plugin.ChatMessage {
-	return plugin.ChatMessage{ID: strconv.Itoa(id), Room: room, RoomName: "用户群", Text: text, SentAt: start.Unix() + int64(id)*10,
-		Sender: plugin.ChatPerson{ID: "telegram:" + who, Name: who}}
+	return plugin.ChatMessage{
+		ID: strconv.Itoa(id), Room: room, RoomName: "用户群", Text: text, SentAt: start.Unix() + int64(id)*10,
+		Sender: plugin.ChatPerson{ID: "telegram:" + who, Name: who},
+	}
 }
 
 type bench struct {
@@ -344,7 +353,6 @@ func (b *bench) act(action string, args, form map[string]any) ui.Reply {
 	if err != nil {
 		b.Fatalf("%s：%v", action, err)
 	}
-	b.desk.Wait()
 	b.track.Wait()
 	return out
 }
@@ -519,6 +527,8 @@ func TestWholeWay(t *testing.T) {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.press("张三三", "model", false)
+	b.press("张三三", "ok", false)
 	d = b.only()
 	if d.Values["version"] != "0.7.4" || len(d.Missing()) != 0 {
 		t.Fatalf("没有填上：%v", d.Values)

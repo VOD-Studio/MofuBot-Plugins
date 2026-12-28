@@ -146,6 +146,7 @@ func (v *Draft) take(list []plugin.ChatMessage) {
 		if m.Forward != nil {
 			continue // 转发者不能代替原作者同意，即使原作者的身份已隐藏
 		}
+		text := strings.TrimSpace(m.Text)
 		v.Lines = append(v.Lines, Line{ID: m.ID, By: v.party(m.Sender.ID), At: m.SentAt, Text: v.mask(Clip(text, 1500)), Reply: m.ReplyTo})
 	}
 }

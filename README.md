@@ -89,7 +89,7 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 **有进展时**：允许“定时任务”后，每 10 分钟查看已提交的 issue。维护者回复、关闭或重新打开时提醒反馈人。只有 issue 已标为完成、之后的正式版说明明确写到修复该问题时，才推送修复版本。反馈人可以点“不再提醒”。解除群绑定、反馈人退群或提交满 180 天后停止提醒。
 
-**会发送什么**：遮过的文字和最多 4 张图片会发给后台配置的模型；确认提交的标题、正文和勾选的图片、视频会发到 GitHub。草稿和图片保存在本机，提交或放弃后删掉图片和原话，没提交的 30 天后删除。
+**会发送什么**：经本人同意后，模型可收到遮过的文字、日志片段和最多 4 张预览图。获得公开授权后才会用标题关键词在 GitHub 搜索相似问题。确认提交的标题、正文和勾选的附件会发到 GitHub。草稿保存在本机，提交或放弃后清理原话和媒体，未提交的草稿 30 天后删除。
 
 **限制**：Telegram 只让机器人下载 20 MB 以内的文件。GitHub 的图片最大 10 MB；视频最大 10 MB，付费方案的仓库 100 MB。上传图片用的是 [GitHub CLI `--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli) 的同一个接口，GitHub 没有公开它的文档，也不能删除传上去的文件。不支持 GitHub Enterprise Server。
 
