@@ -1,4 +1,9 @@
 {
+  "1.1.1": {
+    "en": "Updated the MofuBot plugin SDK",
+    "zh": "升级 MofuBot 插件 SDK",
+    "ja": "MofuBot プラグイン SDK を更新"
+  },
   "1.1.0": {
     "en": "Integrates with MofuBot character state, behavior decisions and voice cues: sleeping lowers unsolicited group chat, colds adjust energy and voice tone, and schedules stay continuous via stable persona IDs.",
     "zh": "接入角色状态、行为决策与语音演绎协议：睡眠时自动降低群内主动插话，感冒与困倦联动精力与声音语气，使用稳定人设 ID 保持连续性并兼容旧版宿主。",

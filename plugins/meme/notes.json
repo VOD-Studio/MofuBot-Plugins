@@ -1,4 +1,10 @@
 {
+  "1.6.1": {
+    "en": "Updated the MofuBot plugin SDK",
+    "zh": "升级 MofuBot 插件 SDK",
+    "ja": "MofuBot プラグイン SDK を更新",
+    "min_mofubot": "0.2.21"
+  },
   "1.6.0": {
     "min_mofubot": "0.2.21",
     "en": "Moved to the official plugin catalog with room-isolated catchphrases, direct call-and-response replies, natural overheard attention boosts on MofuBot 0.2.27+, and unified English /meme and /newmemes commands.",

@@ -1,7 +1,7 @@
 {
   "id": "checkin",
   "name": "Daily Check-in",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Check in every day for points, see your streak and calendar, and the leaderboard of a chat room.",
   "locales": {
     "zh": {

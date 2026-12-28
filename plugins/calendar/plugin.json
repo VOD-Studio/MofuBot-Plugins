@@ -1,7 +1,7 @@
 {
   "id": "calendar",
   "name": "Chinese Calendar",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Lunar dates, solar terms, holidays, adjusted workdays and countdowns. Works offline.",
   "locales": {
     "zh": {
