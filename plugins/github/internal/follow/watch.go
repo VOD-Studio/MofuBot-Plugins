@@ -131,9 +131,14 @@ func (f *Follow) look(ctx context.Context, repo string, list []issue.Draft) erro
 	if len(marks) == 0 {
 		return nil
 	}
-	changed, err := f.Desk.GitHub.Changed(ctx, repo, since)
+	// 到 upto 为止的变化都看过了。这次没有看完时，下次从那里接着看。
+	upto := f.Desk.Now().Add(-every)
+	changed, more, err := f.Desk.GitHub.Changed(ctx, repo, since)
 	if err != nil {
 		return err
+	}
+	if more {
+		upto = changed[len(changed)-1].Updated.Add(-time.Second)
 	}
 	now := map[int]gh.Issue{}
 	for _, v := range changed {
@@ -143,7 +148,15 @@ func (f *Follow) look(ctx context.Context, repo string, list []issue.Draft) erro
 	for _, d := range list {
 		w, ok := marks[d.ID]
 		v, moved := now[d.Number]
-		if !ok || !moved || !v.Updated.After(w.Since) {
+		if !ok {
+			continue
+		}
+		if !moved || !v.Updated.After(w.Since) {
+			// 一直没有动静的也往前挪，不然每次都要从很久以前看起。
+			if gap := upto.Sub(w.Since); gap > 24*time.Hour || more && gap > 0 {
+				w.Since = upto
+				marks[d.ID] = w
+			}
 			continue
 		}
 		lines, err := f.progress(ctx, repo, v, &w)

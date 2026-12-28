@@ -205,3 +205,57 @@ func TestTellsTheReporter(t *testing.T) {
 		t.Errorf("关掉以后还在提醒：%+v", got)
 	}
 }
+
+// 仓库特别热闹时一次看不完，下次接着看，不会一直漏掉后面的。
+func TestBusyRepository(t *testing.T) {
+	b := story(t)
+	id, form := complete(b, nil)
+	b.act("submit", map[string]any{"id": id}, form)
+	mine := b.only().Number
+	b.check()
+	at := func(m int) time.Time { return b.now.Add(time.Duration(m) * time.Second) }
+	for i := range b.hub.issues {
+		if v := &b.hub.issues[i]; v.Number == mine {
+			v.State, v.Reason, v.Closed, v.Updated = "closed", "completed", at(700), at(700)
+		}
+	}
+	for n := range 650 {
+		b.hub.issues = append(b.hub.issues, gh.Issue{Number: 1000 + n, State: "open", Updated: at(n + 1)})
+	}
+	b.now = b.now.Add(time.Hour)
+	var got []plugin.ChatSendParams
+	for range 3 {
+		got = append(got, b.check()...)
+	}
+	if len(got) != 1 || !strings.Contains(got[0].Text, "已经解决") {
+		t.Fatalf("%+v", got)
+	}
+	// 很久没有动静的，也不用每次都从头看起。
+	b.now = b.now.Add(30 * 24 * time.Hour)
+	b.check()
+	b.check()
+	if from, _ := time.Parse(time.RFC3339, b.hub.since); b.now.Sub(from) > time.Hour {
+		t.Error("还在从很久以前看起：", b.hub.since)
+	}
+}
+
+func TestSearchTermsAndTitles(t *testing.T) {
+	b := setup(t)
+	b.hub.issues[0].Title = "连不上 8.8.4.4 找 someone@example.com"
+	b.command(said(1, "张三三", "/issues 连不上 vpn"))
+	if !strings.Contains(b.hub.query, `"连不上" "vpn"`) {
+		t.Error(b.hub.query)
+	}
+	b.command(said(2, "张三三", "/issues"))
+	list := b.last().Text
+	b.command(said(3, "张三三", "/issues 7"))
+	out, err := b.Tool(t.Context(), plugin.Scope{SiteID: "s", Room: true, RoomID: room.RoomID}, "github_issues", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{list, b.last().Text, out.Text} {
+		if !strings.Contains(text, "连不上") || strings.Contains(text, "8.8.4.4") || strings.Contains(text, "someone@") {
+			t.Error("标题没有遮：", text)
+		}
+	}
+}

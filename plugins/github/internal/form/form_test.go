@@ -91,3 +91,13 @@ func TestConfigLinks(t *testing.T) {
 		t.Fatalf("%+v %v", links, err)
 	}
 }
+
+func TestRequiredCheckboxes(t *testing.T) {
+	v, err := Parse("x.yml", []byte("name: X\nbody:\n  - type: checkboxes\n    id: env\n    attributes:\n      label: Env\n      options:\n        - label: A\n        - label: B\n    validations:\n      required: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Missing(nil)) != 1 || len(v.Missing(map[string]string{"env": "B"})) != 0 {
+		t.Error("整栏必填时至少要勾一项")
+	}
+}

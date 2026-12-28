@@ -1,8 +1,11 @@
 package issue
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
 )
 
 func TestPeriod(t *testing.T) {
@@ -60,5 +63,21 @@ func TestReadsModelAnswer(t *testing.T) {
 	v, err := parse("```json\n{\"title\":\"x\",\"fields\":{\"a\":null,\"b\":[\"1\",2]}}\n```")
 	if err != nil || v.Title != "x" || plainText(v.Fields["b"]) != "1, 2" {
 		t.Error(v, err)
+	}
+}
+
+// 和问题无关的消息带的日志，不能留在草稿里，也不能写进正文。
+func TestUnrelatedLogIsDropped(t *testing.T) {
+	v := Draft{
+		Lines: []Line{{ID: "1", Text: "闪退了"}, {ID: "2", By: 1, Text: "我这个是别的事"}, {ID: "3", Text: "日志"}},
+		Files: []File{{Line: "2", By: 1, Text: "别人的日志"}, {Line: "3", Text: "闪退的日志"}},
+		Form:  form.Template{Fields: []form.Field{{ID: "logs", Kind: form.Textarea}}}, Values: map[string]string{},
+	}
+	out := answer{Relevant: []int{1, 3}, Reporter: 1, Fields: map[string]any{"logs": "{{文件1}}{{文件2}}"}}
+	files := v.Files
+	v.choose(out, 0)
+	v.fill(out, files)
+	if len(v.Files) != 1 || v.Files[0].Line != "3" || v.Values["logs"] != "闪退的日志" || strings.Contains(v.words(), "别人的") {
+		t.Errorf("%+v", v)
 	}
 }
