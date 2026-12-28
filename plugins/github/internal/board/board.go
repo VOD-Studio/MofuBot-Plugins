@@ -81,7 +81,7 @@ func (b *Board) list(ctx context.Context, l lang, r plugin.UIRequest) (ui.Nodes,
 	page = min(max(page, 1), (len(list)+pageSize-1)/pageSize+1)
 	from := min((page-1)*pageSize, len(list))
 	to := min(from+pageSize, len(list))
-	var items []ui.ListItem
+	items := make([]ui.ListItem, 0, to-from)
 	for _, d := range list[from:to] {
 		title := d.Title
 		if title == "" {
@@ -105,8 +105,10 @@ func (b *Board) list(ctx context.Context, l lang, r plugin.UIRequest) (ui.Nodes,
 			out.Page.Next = strconv.Itoa(page + 1)
 		}
 	}
-	empty := ui.Empty{Icon: "list", Title: l.t("没有草稿", "No drafts", "下書きはありません"),
-		Text: l.t("在群里回复一条消息发 /issue，整理好的草稿会出现在这里。", "Reply to a message in a chat with /issue. The draft shows up here.", "グループでメッセージに /issue と返信すると、下書きがここに出ます。")}
+	empty := ui.Empty{
+		Icon: "list", Title: l.t("没有草稿", "No drafts", "下書きはありません"),
+		Text: l.t("在群里回复一条消息发 /issue，整理好的草稿会出现在这里。", "Reply to a message in a chat with /issue. The draft shows up here.", "グループでメッセージに /issue と返信すると、下書きがここに出ます。"),
+	}
 	if len(set.Rooms) == 0 || b.Desk.GitHub.Token == "" {
 		empty.Text = l.t("先接上仓库，再选哪个群可以用。", "Connect a repository first, then choose which chats can use it.", "先にリポジトリをつなぎ、使えるグループを選んでください。")
 		empty.Children = ui.Nodes{ui.Button{ID: "setup", Label: l.t("去设置", "Set up", "設定する"), Look: "primary", Action: ui.Action{To: "/settings"}}}
@@ -186,12 +188,16 @@ func (b *Board) draft(ctx context.Context, l lang, id string) (ui.Nodes, error) 
 		if b.Desk.Running(id) {
 			return append(top, ui.Job{ID: "job", Label: l.t("正在提交到 GitHub", "Posting to GitHub", "GitHub に送信中"), Value: -1, State: "running"}), nil
 		}
-		return append(top, ui.Empty{Icon: "alert", Title: l.t("上次提交没有得到结果", "The last attempt had no answer", "前回の送信は結果が分かりませんでした"),
+		return append(top, ui.Empty{
+			Icon: "alert", Title: l.t("上次提交没有得到结果", "The last attempt had no answer", "前回の送信は結果が分かりませんでした"),
 			Text:     l.t("可能已经发出去了。再提交时会先到 GitHub 核对，不会发两遍。", "It may have been posted. Trying again checks GitHub first, so it is not posted twice.", "送信済みかもしれません。もう一度送ると先に GitHub を確認するので、二重にはなりません。"),
-			Children: ui.Nodes{ui.Button{ID: "retry", Label: l.t("核对并提交", "Check and post", "確認して送信"), Look: "primary", Action: ui.Action{Do: "submit", Args: reviewArgs(d)}}}}), nil
+			Children: ui.Nodes{ui.Button{ID: "retry", Label: l.t("核对并提交", "Check and post", "確認して送信"), Look: "primary", Action: ui.Action{Do: "submit", Args: reviewArgs(d)}}},
+		}), nil
 	case issue.Posted:
-		return append(top, ui.Empty{Icon: "like", Title: fmt.Sprintf(l.t("已经提交：#%d", "Posted as #%d", "送信しました：#%d"), d.Number), Text: d.Title,
-			Children: ui.Nodes{ui.Button{ID: "view", Label: l.t("在 GitHub 上看", "View on GitHub", "GitHub で見る"), Look: "primary", Action: ui.Action{Href: d.URL}}}}), nil
+		return append(top, ui.Empty{
+			Icon: "like", Title: fmt.Sprintf(l.t("已经提交：#%d", "Posted as #%d", "送信しました：#%d"), d.Number), Text: d.Title,
+			Children: ui.Nodes{ui.Button{ID: "view", Label: l.t("在 GitHub 上看", "View on GitHub", "GitHub で見る"), Look: "primary", Action: ui.Action{Href: d.URL}}},
+		}), nil
 	case issue.Dropped:
 		return append(top, ui.Empty{Icon: "archive", Title: l.t("这份草稿已经放弃", "This draft was dropped", "この下書きは破棄されました"), Text: d.Title}), nil
 	}
@@ -214,7 +220,8 @@ func (b *Board) draft(ctx context.Context, l lang, id string) (ui.Nodes, error) 
 // warn 说明可能是安全问题，并给出仓库让人私下报告的地方。
 func (b *Board) warn(l lang, d issue.Draft) ui.Node {
 	row := ui.Nodes{ui.Button{ID: "public", Label: l.t("不是安全问题", "Not a security problem", "セキュリティの問題ではない"), Action: ui.Action{Do: "public", Args: reviewArgs(d), Confirm: &ui.Confirm{
-		Title: l.t("可以公开吗？", "Can this be public?", "公開してもよいですか？"), Text: l.t("确认以后才能提交成公开的 issue。", "After this it can be posted as a public issue.", "確認すると公開の issue として送れます。"), Label: l.t("可以公开", "It can be public", "公開してよい")}}}}
+		Title: l.t("可以公开吗？", "Can this be public?", "公開してもよいですか？"), Text: l.t("确认以后才能提交成公开的 issue。", "After this it can be posted as a public issue.", "確認すると公開の issue として送れます。"), Label: l.t("可以公开", "It can be public", "公開してよい"),
+	}}}}
 	if info, ok := b.Desk.CachedRepo(d.Repo); ok {
 		for i, k := range info.Links {
 			if strings.HasPrefix(k.URL, "https://") {
@@ -237,8 +244,10 @@ func (b *Board) sheet(l lang, d issue.Draft) ui.Nodes {
 		for _, s := range d.Similar {
 			options = append(options, ui.Option{Value: strconv.Itoa(s.Number), Label: fmt.Sprintf(l.t("补充到 #%d %s", "Add to #%d %s", "#%d に追加 %s"), s.Number, s.Title)})
 		}
-		fields = append(fields, ui.Field{Key: "target", Kind: "select", Label: l.t("发到哪里", "Where to post", "送り先"), Value: strconv.Itoa(d.Target), Options: options, Required: true,
-			Note: l.t("有标题相近的 issue，是同一个问题就补充到那里。", "Some issues have similar titles. If it is the same problem, add to it instead.", "タイトルが似た issue があります。同じ問題ならそちらに追加してください。")})
+		fields = append(fields, ui.Field{
+			Key: "target", Kind: "select", Label: l.t("发到哪里", "Where to post", "送り先"), Value: strconv.Itoa(d.Target), Options: options, Required: true,
+			Note: l.t("有标题相近的 issue，是同一个问题就补充到那里。", "Some issues have similar titles. If it is the same problem, add to it instead.", "タイトルが似た issue があります。同じ問題ならそちらに追加してください。"),
+		})
 	}
 	for _, f := range d.Form.Fields {
 		v := ui.Field{Key: "f:" + f.ID, Label: f.Label, Help: f.Hint, Value: d.Values[f.ID]}
@@ -296,7 +305,8 @@ func (b *Board) dropButton(l lang, d issue.Draft) ui.Button {
 	return ui.Button{ID: "drop", Label: l.t("放弃", "Drop", "破棄"), Look: "danger", Action: ui.Action{Do: "drop", Args: reviewArgs(d), Confirm: &ui.Confirm{
 		Title: l.t("放弃这份草稿？", "Drop this draft?", "この下書きを破棄しますか？"),
 		Text:  l.t("会删除本地附件；已上传到 GitHub 的不能撤回。", "Local copies will be deleted. Uploads already on GitHub cannot be removed here.", "ローカルの添付ファイルは削除されます。GitHub にアップロード済みのものはここから削除できません。"),
-		Label: l.t("放弃", "Drop", "破棄"), Danger: true}}}
+		Label: l.t("放弃", "Drop", "破棄"), Danger: true,
+	}}}
 }
 
 func (b *Board) uploads(l lang, d issue.Draft) ui.Nodes {
@@ -377,7 +387,7 @@ func (b *Board) source(l lang, d issue.Draft) ui.Nodes {
 		}
 		out = append(out, ui.Heading{Level: 3, Text: l.t("可能重复", "Possible duplicates", "重複の可能性")}, ui.List{ID: "similar", Items: items})
 	}
-	var said []ui.ListItem
+	said := make([]ui.ListItem, 0, len(d.Lines))
 	for i, m := range d.Lines {
 		who := d.People[m.By]
 		item := ui.ListItem{Key: strconv.Itoa(i), Title: who.Name, Text: m.Text}
@@ -416,7 +426,9 @@ func (b *Board) without(l lang, d issue.Draft, who issue.Party) ui.MenuItem {
 		Do: "without", Args: args, Confirm: &ui.Confirm{
 			Title: l.t("去掉他说的话和发的图？", "Remove their words and pictures?", "この人の発言と画像を外しますか？"),
 			Text:  l.t("剩下的内容要重新整理审核。已上传的附件不能撤回。", "Review the rewritten draft before posting. Existing uploads cannot be retracted.", "まとめ直した内容をレビューしてください。アップロード済みのファイルは取り消せません。"),
-			Label: l.t("去掉", "Remove", "外す"), Danger: true}}}
+			Label: l.t("去掉", "Remove", "外す"), Danger: true,
+		},
+	}}
 }
 
 func clip(s string, n int) string {
@@ -658,12 +670,13 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 			"No GitHub token yet. Drafts for public repositories work, but nothing can be posted. Add a token in this plugin's settings.",
 			"GitHub のトークンが未設定です。公開リポジトリの下書きは作れますが、送信はできません。このプラグインの設定で入力してください。")}}})
 	}
-	var rows []ui.ListItem
+	rows := make([]ui.ListItem, 0, len(set.Repos))
 	for _, repo := range set.Repos {
 		row := ui.ListItem{Key: repo, Title: repo, Menu: []ui.MenuItem{
 			{Label: l.t("在 GitHub 上看", "View on GitHub", "GitHub で見る"), Icon: "external", Action: ui.Action{Href: "https://github.com/" + repo}},
 			{Label: l.t("移除", "Remove", "外す"), Danger: true, Action: ui.Action{Do: "remove", Args: map[string]any{"repo": repo}, Confirm: &ui.Confirm{
-				Title: fmt.Sprintf(l.t("移除 %s？", "Remove %s?", "%s を外しますか？"), repo), Text: l.t("用它的群会不能再用 /issue，已经整理的草稿留着。", "Chats that use it can no longer use /issue. Existing drafts stay.", "使っているグループでは /issue が使えなくなります。今ある下書きは残ります。"), Label: l.t("移除", "Remove", "外す"), Danger: true}}},
+				Title: fmt.Sprintf(l.t("移除 %s？", "Remove %s?", "%s を外しますか？"), repo), Text: l.t("用它的群会不能再用 /issue，已经整理的草稿留着。", "Chats that use it can no longer use /issue. Existing drafts stay.", "使っているグループでは /issue が使えなくなります。今ある下書きは残ります。"), Label: l.t("移除", "Remove", "外す"), Danger: true,
+			}}},
 		}}
 		row.Text, row.Trail = b.check(l, repo)
 		row.Menu = append(row.Menu, ui.MenuItem{Label: l.t("检查仓库", "Check repository", "リポジトリを確認"), Action: ui.Action{Do: "check", Args: map[string]any{"repo": repo}}})
@@ -701,9 +714,12 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 	}
 	fields = append(fields,
 		ui.Field{Key: "who", Kind: "select", Label: l.t("谁可以用 /issue", "Who can use /issue", "/issue を使える人"), Value: who, Required: true, Options: []ui.Option{
-			{Value: issue.Everyone, Label: l.t("所有人", "Everyone", "全員")}, {Value: issue.Managers, Label: l.t("群管理员", "Chat admins", "グループの管理者")}}},
-		ui.Field{Key: "ask", Kind: "boolean", Label: l.t("公开之前先问本人", "Ask people before their words become public", "公開する前に本人に聞く"), Value: !set.Quiet,
-			Help: l.t("这只决定公开提交前要不要询问，不能代替模型授权。私有仓库后来转为公开时仍会重新确认。", "This only controls whether to ask before posting to a public repository. Model permission is separate. A private repository becoming public always requires consent.", "公開リポジトリへの投稿前に同意を求める設定です。モデルへの送信とは別です。非公開から公開に変わるときは必ず同意を求めます。")},
+			{Value: issue.Everyone, Label: l.t("所有人", "Everyone", "全員")}, {Value: issue.Managers, Label: l.t("群管理员", "Chat admins", "グループの管理者")},
+		}},
+		ui.Field{
+			Key: "ask", Kind: "boolean", Label: l.t("公开之前先问本人", "Ask people before their words become public", "公開する前に本人に聞く"), Value: !set.Quiet,
+			Help: l.t("这只决定公开提交前要不要询问，不能代替模型授权。私有仓库后来转为公开时仍会重新确认。", "This only controls whether to ask before posting to a public repository. Model permission is separate. A private repository becoming public always requires consent.", "公開リポジトリへの投稿前に同意を求める設定です。モデルへの送信とは別です。非公開から公開に変わるときは必ず同意を求めます。"),
+		},
 		ui.Button{ID: "keep", Label: l.t("保存", "Save", "保存"), Look: "primary", Action: ui.Action{Do: "rules", Form: "rules"}})
 	return append(out, ui.Form{ID: "rules", Submit: &ui.Action{Do: "rules"}, Children: fields}), nil
 }
