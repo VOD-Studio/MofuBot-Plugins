@@ -265,7 +265,8 @@ func (t Template) Missing(values map[string]string) []Field {
 		v := strings.TrimSpace(values[f.ID])
 		if f.Kind == Checkboxes {
 			ticked := Ticked(v)
-			ok := true
+			// 整栏必填时至少要勾一项，哪怕没有单独标出必须勾的。
+			ok := slices.ContainsFunc(f.Options, func(o Option) bool { return slices.Contains(ticked, o.Label) })
 			for _, o := range f.Options {
 				ok = ok && (!o.Required || slices.Contains(ticked, o.Label))
 			}

@@ -46,6 +46,8 @@ type hub struct {
 	runs     []gh.Run
 	// found 按搜索条件里的词返回数量。
 	found map[string]int
+	// since 是上次从什么时候看起，query 是上次搜的条件。
+	since, query string
 	*httptest.Server
 }
 
@@ -77,9 +79,18 @@ func newHub(t *testing.T) *hub {
 		}
 		reply(w, out)
 	})
-	mux.HandleFunc("GET /repos/o/app/issues", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /repos/o/app/issues", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if since := r.URL.Query().Get("since"); since != "" { // 从旧到新分页
+			h.since = since
+			from, _ := time.Parse(time.RFC3339, since)
+			list := slices.DeleteFunc(slices.Clone(h.issues), func(v gh.Issue) bool { return v.Updated.Before(from) })
+			slices.SortStableFunc(list, func(a, b gh.Issue) int { return a.Updated.Compare(b.Updated) })
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			reply(w, list[min(len(list), (page-1)*100):min(len(list), page*100)])
+			return
+		}
 		reply(w, h.issues)
 	})
 	mux.HandleFunc("GET /repos/o/app/issues/{n}", func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +121,9 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /repos/o/app/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) { reply(w, gh.User{Login: "mofu-bot"}) })
 	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.query = r.URL.Query().Get("q")
+		h.mu.Unlock()
 		for k, n := range h.found {
 			if strings.Contains(r.URL.Query().Get("q"), k) {
 				reply(w, map[string]any{"total_count": n, "items": h.issues[:1]})
