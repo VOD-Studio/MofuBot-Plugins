@@ -31,6 +31,36 @@ type board struct {
 func Register(p *plugin.Plugin, posts *bilibili.Watcher) {
 	b := &board{posts: posts}
 	p.Pages = append(p.Pages, plugin.PageHandler{ID: "schedule", Open: b.open, Act: b.act})
+	p.Health = b.health
+}
+
+func (b *board) health(ctx context.Context) []plugin.Health {
+	checkCtx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	defer cancel()
+	var result report
+	var group sync.WaitGroup
+	group.Go(func() { result.week = anime.CheckWeek(checkCtx) })
+	group.Go(func() { result.posts = b.posts.CheckPosts(checkCtx) })
+	group.Wait()
+	postNote := ""
+	switch result.posts {
+	case bilibili.Restricted:
+		postNote = "匿名接口被限流"
+	case bilibili.Unavailable:
+		postNote = "动态源暂时不可用"
+	}
+	return []plugin.Health{
+		{Name: "Bangumi", OK: result.week.Bangumi, Note: noteIf(!result.week.Bangumi, "放送表暂时不可用")},
+		{Name: "Bilibili Schedule", OK: result.week.Bili, Note: noteIf(!result.week.Bili, "备用排期暂时不可用")},
+		{Name: "Bilibili Posts", OK: result.posts == bilibili.Available, Note: postNote},
+	}
+}
+
+func noteIf(cond bool, msg string) string {
+	if cond {
+		return msg
+	}
+	return ""
 }
 
 func (b *board) open(_ context.Context, p plugin.PageParams) (plugin.Page, error) {

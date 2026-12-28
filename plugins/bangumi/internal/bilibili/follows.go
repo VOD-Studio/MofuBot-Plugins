@@ -91,6 +91,9 @@ func (w *Watcher) follow(ctx context.Context, uid string, scope plugin.Scope) (p
 	}); err != nil {
 		return plugin.Result{}, err
 	}
+	if w.subscribeCreator(ctx, uid, items, started) {
+		return plugin.Result{Text: fmt.Sprintf("已在插件内关注 UP 主 %s。首次查询仅建立基线，有新动态时会自动推送提醒（随时可用 /mute 退订），也可以用 /bili_updates 手动查看。", uid)}, nil
+	}
 	return plugin.Result{Text: fmt.Sprintf("已在插件内关注 UP 主 %s。首次查询仅建立基线，不报告已有动态；用 /bili_updates 手动查看新增，不会主动推送。", uid)}, nil
 }
 
@@ -133,6 +136,7 @@ func (w *Watcher) unfollow(ctx context.Context, uid string, scope plugin.Scope) 
 	if err != nil {
 		return plugin.Result{}, err
 	}
+	w.unsubscribeCreator(ctx, uid)
 	return plugin.Result{Text: fmt.Sprintf("已取消插件内对 UP 主 %s 的关注。", uid)}, nil
 }
 
