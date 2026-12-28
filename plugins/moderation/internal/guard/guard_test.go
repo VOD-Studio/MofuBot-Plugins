@@ -1,0 +1,629 @@
+package guard
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/makiuchi-d/gozxing"
+	"github.com/makiuchi-d/gozxing/qrcode"
+
+	"github.com/VOD-Studio/mofubot/sdk/plugin"
+	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
+	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
+)
+
+// fake 是一个假的群和里面的插件，时间由测试决定。
+type fake struct {
+	*testing.T
+	*plugintest.Session
+	room *plugintest.Room
+	g    *Guard
+	at   time.Time
+	next int
+}
+
+var (
+	owner    = plugin.ChatPerson{ID: "telegram:1", Name: "群主", Manage: true}
+	helper   = plugin.ChatPerson{ID: "telegram:2", Name: "管理员", Manage: true}
+	stranger = plugin.ChatPerson{ID: "telegram:50", Name: "路人", Username: "passer"}
+)
+
+const ad = "招兼职 日入500，加微信：money8888"
+
+func start(t *testing.T, change func(*Settings)) *fake {
+	f := &fake{T: t, room: plugintest.NewRoom(t), g: New(), at: time.Now()}
+	f.room.Managers = []plugin.ChatPerson{owner, helper}
+	f.g.now = func() time.Time { return f.at }
+	f.Session = plugintest.Start(t, f.g.Plugin(), plugintest.Options{Host: f.room.Host, Granted: []string{plugin.PermissionChatRead, plugin.PermissionChatSend, plugin.PermissionChatModerate, plugin.PermissionModels}})
+	set := Defaults()
+	set.Enforce = true
+	if change != nil {
+		change(&set)
+	}
+	if err := settings.Put(t.Context(), f.g.host, everywhere, set); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *fake) say(who plugin.ChatPerson, text string, change func(*plugin.ChatMessage)) bool {
+	f.Helper()
+	f.next++
+	m := plugin.ChatMessage{ID: fmt.Sprint(f.next), Sender: who, Text: text, SentAt: f.at.Unix()}
+	if change != nil {
+		change(&m)
+	}
+	out, err := f.Message(f.T.Context(), f.room, m)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return out.Handled
+}
+
+func (f *fake) order(who plugin.ChatPerson, name, args, reply string) string {
+	f.Helper()
+	f.next++
+	out, err := f.Say(f.T.Context(), f.room, plugin.ChatMessage{ID: fmt.Sprint(f.next), Sender: who, Text: "/" + name + " " + args, ReplyTo: reply}, name, args)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return out.Text
+}
+
+// did 是到现在为止对人做过的事，按先后写成 "mute telegram:5 3600"。
+func (f *fake) did() (out []string) {
+	for _, a := range f.room.Actions() {
+		if a.Action == plugin.ModerateDelete {
+			out = append(out, "delete "+strings.Join(a.MessageIDs, ","))
+		} else {
+			out = append(out, fmt.Sprintf("%s %s %d", a.Action, a.Person, a.Seconds))
+		}
+	}
+	return out
+}
+
+func (f *fake) expect(want ...string) {
+	f.Helper()
+	if got := f.did(); !slices.Equal(got, want) {
+		f.Fatalf("做的事不符\n应该 %q\n实际 %q", want, got)
+	}
+}
+
+func (f *fake) cases() (out []plugin.Entry[Case]) {
+	f.Helper()
+	if err := each(f.T.Context(), f.g, cases, "", func(e plugin.Entry[Case]) bool { out = append(out, e); return true }); err != nil {
+		f.Fatal(err)
+	}
+	return out
+}
+
+func (f *fake) eventually(what string, ok func() bool) {
+	f.Helper()
+	for range 200 {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.Fatal("一直没有等到：" + what)
+}
+
+func TestTrialOnlyTakesNotes(t *testing.T) {
+	f := start(t, nil)
+	if err := settings.Delete(t.Context(), f.g.host, everywhere); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if f.say(stranger, ad, nil) {
+			t.Error("试运行时不能拦下消息")
+		}
+		f.at = f.at.Add(time.Hour)
+	}
+	f.expect()
+	if len(f.room.Posts()) != 0 {
+		t.Error("试运行时不通知")
+	}
+	// 记录里看得出正式开始后会怎么罚。
+	var actions []string
+	for _, e := range f.cases() {
+		if e.Value.State != Trial {
+			t.Errorf("应是试运行：%+v", e.Value)
+		}
+		actions = append(actions, e.Value.Action)
+	}
+	if !slices.Equal(actions, []string{Hold, Hold, Mute, Delete}) {
+		t.Errorf("应逐步加重：%v", actions)
+	}
+	// 正式开始以后从头算，不翻旧账。
+	set := Defaults()
+	set.Enforce = true
+	if err := settings.Put(t.Context(), f.g.host, everywhere, set); err != nil {
+		t.Fatal(err)
+	}
+	f.say(stranger, ad, nil)
+	f.expect("delete 5")
+}
+
+func TestSteps(t *testing.T) {
+	f := start(t, nil)
+	if !f.say(stranger, ad, nil) {
+		t.Fatal("应拦下广告")
+	}
+	f.expect("delete 1")
+	if len(f.room.Posts()) != 0 {
+		t.Error("只删消息时不打扰管理员")
+	}
+	// 一口气发几条只算一次。
+	f.say(stranger, ad, nil)
+	f.say(stranger, ad, nil)
+	f.expect("delete 1", "delete 2", "delete 3")
+	f.at = f.at.Add(time.Hour)
+	f.say(stranger, ad, nil)
+	f.at = f.at.Add(25 * time.Hour)
+	f.say(stranger, ad, nil)
+	want := []string{"delete 1", "delete 2", "delete 3", "delete 4", "mute telegram:50 86400", "delete 5", "mute telegram:50 0"}
+	f.expect(want...)
+	posts := f.room.Posts()
+	if len(posts) != 4 || posts[0].Person != owner.ID || posts[1].Person != helper.ID || !strings.Contains(posts[0].Text, "已禁言 1 天") || !strings.Contains(posts[2].Text, "等管理员决定") {
+		t.Fatalf("应私聊告诉两个管理员：%+v", posts)
+	}
+	// 第三次由管理员决定封禁。
+	button := posts[2].Buttons[0][1]
+	if button.Text != "封禁" {
+		t.Fatalf("应有封禁按钮：%+v", posts[2].Buttons)
+	}
+	if out, err := f.Press(t.Context(), f.room, posts[2].MessageID, stranger, button.Data); err != nil || !out.Alert {
+		t.Fatalf("别人不能点：%+v %v", out, err)
+	}
+	f.expect(want...)
+	if out, err := f.Press(t.Context(), f.room, posts[2].MessageID, owner, button.Data); err != nil || out.Toast != "已封禁" {
+		t.Fatalf("应封禁：%+v %v", out, err)
+	}
+	want = append(want, "ban telegram:50 0")
+	f.expect(want...)
+	for _, p := range f.room.Posts()[2:] {
+		if !strings.Contains(p.Text, "已封禁") || !strings.Contains(p.Text, "处理的人：群主") || p.Buttons[0][0].Text != "撤销" {
+			t.Errorf("两张卡片都要改：%+v", p)
+		}
+	}
+	// 另一个管理员点旧按钮，只告诉他已经处理过。
+	if out, _ := f.Press(t.Context(), f.room, posts[3].MessageID, helper, button.Data); !strings.Contains(out.Toast, "已经处理过了") {
+		t.Errorf("应说处理过了：%+v", out)
+	}
+	f.expect(want...)
+	if out, _ := f.Press(t.Context(), f.room, posts[3].MessageID, helper, strings.Replace(button.Data, ":ban:", ":undo:", 1)); out.Toast != "已经撤销" {
+		t.Errorf("应撤销：%+v", out)
+	}
+	f.expect(append(want, "unban telegram:50 0")...)
+	who, _, _ := people.Get(t.Context(), f.g.host, f.cases()[0].Value.person(stranger.ID))
+	if len(who.Strikes) != 2 {
+		t.Errorf("撤销的那一次不再算：%+v", who)
+	}
+}
+
+func TestWhoIsLeftAlone(t *testing.T) {
+	f := start(t, nil)
+	bot := plugin.ChatPerson{ID: "telegram:9", Automated: true}
+	f.say(owner, ad, nil)
+	f.say(bot, ad, nil)
+	f.expect()
+	// 插件刚装上，聊天记录里早就有的人算老成员。
+	veteran := plugin.ChatPerson{ID: "telegram:60", Name: "老张"}
+	for i := range 25 {
+		f.room.Put(plugin.ChatMessage{ID: fmt.Sprint("old", i), Sender: veteran, Text: "早", SentAt: f.at.Add(-10*24*time.Hour + time.Duration(i)*time.Hour).Unix()})
+	}
+	f.say(veteran, ad, nil)
+	f.expect()
+	// 没说几句的还不算。
+	half := plugin.ChatPerson{ID: "telegram:61"}
+	f.room.Put(plugin.ChatMessage{ID: "half", Sender: half, SentAt: f.at.Add(-10 * 24 * time.Hour).Unix()})
+	f.say(half, ad, nil)
+	f.expect("delete 4")
+	// 放行的人。
+	id := f.cases()[0].Key
+	if _, err := f.g.Decide(t.Context(), id, Trust, "后台"); err != nil {
+		t.Fatal(err)
+	}
+	f.say(half, ad, nil)
+	f.expect("delete 4")
+	// 不管的群。
+	set := Defaults()
+	set.Off, set.Enforce = true, true
+	if err := settings.Put(t.Context(), f.g.host, Group{f.room.SiteID, f.room.RoomID}.key(), set); err != nil {
+		t.Fatal(err)
+	}
+	f.say(stranger, ad, nil)
+	f.expect("delete 4")
+}
+
+func TestEditedAndAlbum(t *testing.T) {
+	f := start(t, nil)
+	if f.say(stranger, "大家好", nil) {
+		t.Fatal("正常的话不能拦")
+	}
+	f.next--
+	if !f.say(stranger, ad, func(m *plugin.ChatMessage) { m.Edited = true }) {
+		t.Error("改成广告也要拦")
+	}
+	f.expect("delete 1")
+	album := func(m *plugin.ChatMessage) {
+		m.Album = "a"
+		m.Attachments = []plugin.Attachment{{Kind: plugin.AttachImage}}
+	}
+	f.say(stranger, "", album)
+	f.say(stranger, ad, album)
+	if !f.say(stranger, "", album) {
+		t.Error("同一个相册后面的也要删")
+	}
+	f.expect("delete 1", "delete 3,2", "delete 4")
+}
+
+func TestChannelSender(t *testing.T) {
+	f := start(t, func(s *Settings) { s.Steps = [3]string{Mute, Mute, Ban} })
+	masked := plugin.ChatPerson{ID: "telegram:-1005", Name: "某频道"}
+	for range 3 {
+		f.say(masked, ad, nil)
+		f.at = f.at.Add(time.Hour)
+	}
+	f.expect("delete 1", "delete 2", "delete 3", "ban telegram:-1005 0")
+}
+
+func TestPictures(t *testing.T) {
+	var asked int
+	f := start(t, func(s *Settings) { s.Pictures = 1 })
+	f.room.Next = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+		var in plugin.HostGenerateParams
+		if err := json.Unmarshal(raw, &in); err != nil || method != plugin.MethodHostGenerate || len(in.Images) != 1 || in.SiteID != "site" {
+			return nil, errors.New("请求不对")
+		}
+		asked++
+		return plugin.Result{Text: "```json\n{\"text\":\"兼职日结 加微信 money8888\"}\n```"}, nil
+	}
+	code := func(text string) []byte {
+		img, err := qrcode.NewQRCodeWriter().Encode(text, gozxing.BarcodeFormat_QR_CODE, 300, 300, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := png.Encode(&out, img); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	f.room.Files = map[string][]byte{"qr": code("https://u.wechat.com/abc"), "text": code("https://github.com/a/b")}
+	photo := func(ref string) func(*plugin.ChatMessage) {
+		return func(m *plugin.ChatMessage) { m.Attachments = []plugin.Attachment{{Kind: plugin.AttachImage, Ref: ref}} }
+	}
+	f.say(stranger, "", photo("qr"))
+	f.eventually("删掉二维码", func() bool { return len(f.did()) == 1 })
+	if asked != 0 {
+		t.Error("二维码不用模型")
+	}
+	f.at = f.at.Add(time.Hour)
+	f.say(stranger, "", photo("text"))
+	f.eventually("读出图里的字", func() bool { return len(f.did()) == 3 })
+	f.expect("delete 1", "delete 2", "mute telegram:50 86400")
+	// 今天读够了。
+	other := plugin.ChatPerson{ID: "telegram:51"}
+	f.say(other, "", photo("text"))
+	time.Sleep(200 * time.Millisecond)
+	if asked != 1 {
+		t.Errorf("每天只读 1 张，读了 %d 张", asked)
+	}
+}
+
+func TestJoinCheck(t *testing.T) {
+	f := start(t, func(s *Settings) { s.Check = true })
+	join := func(p, by plugin.ChatPerson) {
+		t.Helper()
+		if err := f.Member(t.Context(), f.room, plugin.MemberParams{Change: plugin.MemberJoined, Person: p, By: by}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	join(stranger, stranger)
+	f.expect("mute telegram:50 86700")
+	post := f.room.Posts()[0]
+	button := post.Buttons[0][0].Data
+	if out, _ := f.Press(t.Context(), f.room, post.MessageID, helper, button); out.Toast != "这是给新来的人点的" {
+		t.Errorf("别人点了没用：%+v", out)
+	}
+	f.expect("mute telegram:50 86700")
+	if out, _ := f.Press(t.Context(), f.room, post.MessageID, stranger, button); out.Toast != "好了，可以说话了" || !f.room.Posts()[0].Deleted {
+		t.Errorf("应通过：%+v", out)
+	}
+	want := []string{"mute telegram:50 86700", "unmute telegram:50 0"}
+	f.expect(want...)
+	f.at = f.at.Add(time.Hour)
+	f.g.expire(t.Context())
+	f.expect(want...)
+
+	// 到时间没有点的移出去，提示也删掉。
+	late := plugin.ChatPerson{ID: "telegram:52", Name: "慢吞吞"}
+	join(late, late)
+	f.at = f.at.Add(4 * time.Minute)
+	f.g.expire(t.Context())
+	want = append(want, "mute telegram:52 86700")
+	f.expect(want...)
+	f.at = f.at.Add(2 * time.Minute)
+	f.g.expire(t.Context())
+	want = append(want, "kick telegram:52 0")
+	f.expect(want...)
+	if !f.room.Posts()[1].Deleted {
+		t.Error("应删掉提示")
+	}
+	// 管理员拉进来的不用点。
+	join(plugin.ChatPerson{ID: "telegram:53"}, owner)
+	f.expect(want...)
+	// 发不出按钮时不能把人关着。
+	f.room.Fail = func(method string) error {
+		if method == plugin.MethodHostChatSend {
+			return plugintest.Refused("没有权限")
+		}
+		return nil
+	}
+	_ = f.Member(t.Context(), f.room, plugin.MemberParams{Change: plugin.MemberJoined, Person: plugin.ChatPerson{ID: "telegram:54"}, By: plugin.ChatPerson{ID: "telegram:54"}})
+	f.expect(append(want, "mute telegram:54 86700", "unmute telegram:54 0")...)
+}
+
+func TestJoinNotice(t *testing.T) {
+	f := start(t, nil)
+	for id, name := range []string{"小明", "加V领福利"} {
+		if err := f.Member(t.Context(), f.room, plugin.MemberParams{Change: plugin.MemberAnnounced, Person: plugin.ChatPerson{ID: fmt.Sprint("telegram:", 70+id), Name: name}, MessageID: fmt.Sprint(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.expect("delete 1")
+	if list := f.cases(); len(list) != 1 || list[0].Value.Kind != KindName {
+		t.Errorf("应记下来：%+v", list)
+	}
+}
+
+func TestReport(t *testing.T) {
+	f := start(t, func(s *Settings) { s.Enforce = false; s.Tell = TellNone })
+	f.say(stranger, "大家来看我的好东西", nil)
+	reporter := plugin.ChatPerson{ID: "telegram:80", Name: "热心人"}
+	if got := f.order(reporter, "report", "", ""); !strings.Contains(got, "回复") {
+		t.Errorf("应说明用法：%s", got)
+	}
+	for range 2 {
+		if got := f.order(reporter, "report", "", "1"); got != "已经告诉管理员，谢谢。" {
+			t.Errorf("应收下举报：%s", got)
+		}
+	}
+	posts := f.room.Posts()
+	if len(posts) != 2 || posts[0].Person != owner.ID || !strings.Contains(posts[0].Text, "大家来看") || !strings.Contains(posts[0].Text, "热心人") {
+		t.Fatalf("同一条只告诉管理员一次：%+v", posts)
+	}
+	var ban string
+	for _, row := range posts[0].Buttons {
+		for _, b := range row {
+			if b.Text == "封禁" {
+				ban = b.Data
+			}
+		}
+	}
+	// 管理员亲手点的，试运行时也执行。
+	if out, err := f.Press(t.Context(), f.room, posts[0].MessageID, owner, ban); err != nil || out.Toast != "已封禁" {
+		t.Fatalf("应封禁：%+v %v", out, err)
+	}
+	f.expect("delete 1", "ban telegram:50 0")
+	f.room.Put(plugin.ChatMessage{ID: "m", Sender: owner, Text: "我是群主"})
+	if got := f.order(reporter, "report", "", "m"); !strings.Contains(got, "不用举报") {
+		t.Errorf("不能举报管理员：%s", got)
+	}
+}
+
+func TestReportFallsBackToRoom(t *testing.T) {
+	f := start(t, nil)
+	f.say(stranger, "嗯", nil)
+	first := true
+	f.room.Fail = func(method string) error {
+		if method != plugin.MethodHostChatSend {
+			return nil
+		}
+		// 两个管理员都收不到私信。
+		if len(f.g.silent) < 2 && first {
+			return plugintest.Refused("没有找机器人说过话")
+		}
+		first = false
+		return nil
+	}
+	f.order(plugin.ChatPerson{ID: "telegram:80", Name: "热心人"}, "report", "", "1")
+	posts := f.room.Posts()
+	if len(posts) != 1 || posts[0].Person != "" || strings.Contains(posts[0].Text, "热心人") {
+		t.Fatalf("应发在群里，不说是谁举报的：%+v", posts)
+	}
+}
+
+func TestCommands(t *testing.T) {
+	f := start(t, nil)
+	f.say(stranger, "嗯", nil)
+	if got := f.order(stranger, "ban", "", "1"); got != adminsOnly {
+		t.Errorf("别人不能用：%s", got)
+	}
+	f.expect()
+	if got := f.order(owner, "mute", "2h 刷屏", "1"); got != "已把 路人 禁言 2 小时。" {
+		t.Error(got)
+	}
+	if got := f.order(owner, "mute", "@PASSER 30分钟", ""); got != "已把 路人 禁言 30 分钟。" {
+		t.Error(got)
+	}
+	if got := f.order(owner, "kick", "", "1"); got != "已把 路人 移出群。" {
+		t.Error(got)
+	}
+	if got := f.order(owner, "ban", "@passer", ""); got != "已把 路人 封禁。" {
+		t.Error(got)
+	}
+	want := []string{"mute telegram:50 7200", "mute telegram:50 1800", "kick telegram:50 0", "ban telegram:50 0"}
+	f.expect(want...)
+	if got := f.order(helper, "pardon", "@passer", ""); !strings.Contains(got, "解除") {
+		t.Error(got)
+	}
+	f.expect(append(want, "unban telegram:50 0", "unmute telegram:50 0")...)
+	for _, e := range f.cases() {
+		if e.Value.Action != Kick && e.Value.State != Undone {
+			t.Errorf("记录也要改成撤销：%+v", e.Value)
+		}
+	}
+	f.room.Put(plugin.ChatMessage{ID: "boss", Sender: owner, Text: "在"})
+	for args, reply := range map[string]string{"": "boss", "@nobody": "", "随便": "", "7d": "没有这条"} {
+		if got := f.order(helper, "ban", args, reply); strings.HasPrefix(got, "已把") {
+			t.Errorf("%q %q 不应处罚：%s", args, reply, got)
+		}
+	}
+	f.expect(append(want, "unban telegram:50 0", "unmute telegram:50 0")...)
+}
+
+func TestFailureIsLogged(t *testing.T) {
+	f := start(t, nil)
+	f.room.Fail = func(method string) error {
+		if method == plugin.MethodHostChatModerate {
+			return plugintest.Refused("Telegram：机器人不是群管理员，或没有这项权限")
+		}
+		return nil
+	}
+	if f.say(stranger, ad, nil) {
+		t.Error("没删掉就不能说处理了")
+	}
+	if c := f.cases()[0].Value; c.State != Failed || !strings.Contains(c.Note, "没有这项权限") {
+		t.Errorf("应记下原因：%+v", c)
+	}
+}
+
+func TestDeleteFailsButMuteWorks(t *testing.T) {
+	f := start(t, func(s *Settings) { s.Steps[0] = Mute })
+	calls := 0
+	f.room.Fail = func(method string) error {
+		if method == plugin.MethodHostChatModerate {
+			if calls++; calls == 1 {
+				return plugintest.Refused("超过 48 小时")
+			}
+		}
+		return nil
+	}
+	if f.say(stranger, ad, nil) {
+		t.Error("没删掉就不能说处理了")
+	}
+	if c := f.cases()[0].Value; c.State != Done || !strings.Contains(c.Note, "没有删掉") {
+		t.Errorf("应说明消息还在：%+v", c)
+	}
+}
+
+func TestWatch(t *testing.T) {
+	g := New()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { g.Watch(ctx); close(done) }()
+	stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("没有启动时也要能停下")
+	}
+}
+
+func TestTidy(t *testing.T) {
+	f := start(t, nil)
+	f.say(stranger, ad, nil)
+	f.at = f.at.Add((keepPeople + 1) * 24 * time.Hour)
+	f.g.tidy(t.Context())
+	if len(f.cases()) != 0 {
+		t.Error("太久以前的记录要去掉")
+	}
+	if _, found, _ := people.Get(t.Context(), f.g.host, Group{"site", f.room.RoomID}.person(stranger.ID)); found {
+		t.Error("很久没见的人要忘掉")
+	}
+}
+
+func TestScreens(t *testing.T) {
+	f := start(t, nil)
+	f.say(stranger, ad, nil)
+	f.at = f.at.Add(time.Hour)
+	f.say(stranger, ad, nil)
+	admin := plugin.Viewer{Audience: plugin.ForAdmin}
+	key := Group{f.room.SiteID, f.room.RoomID}.key()
+	open := func(lang, path string, query map[string]string) string {
+		t.Helper()
+		v, err := f.Open(t.Context(), plugin.UIRequest{UI: "desk", Viewer: admin, Lang: lang, Route: plugin.Route{Path: path, Query: query}})
+		if err != nil {
+			t.Fatalf("%s %s：%v", lang, path, err)
+		}
+		raw, _ := json.Marshal(v)
+		return string(raw)
+	}
+	act := func(action string, args, form map[string]any) ui.Reply {
+		t.Helper()
+		out, err := f.Act(t.Context(), plugin.UIRequest{UI: "desk", Viewer: admin, Lang: "zh", Action: action, Args: args, Form: form})
+		if err != nil {
+			t.Fatalf("%s：%v", action, err)
+		}
+		return out
+	}
+	for _, lang := range []string{"zh", "en", "ja"} {
+		for _, path := range []string{"/", "/rules", "/people", "/try"} {
+			open(lang, path, nil)
+		}
+	}
+	if v := open("en", "/", nil); strings.Contains(v, "已") || !strings.Contains(v, "mute 24h") {
+		t.Errorf("英文界面里不应有中文说明：%s", v)
+	}
+	if v := open("zh", "/", map[string]string{"group": key, "state": Done}); !strings.Contains(v, "已禁言 1 天") || !strings.Contains(v, "撤销") {
+		t.Errorf("应列出处罚：%s", v)
+	}
+	if v := open("zh", "/", map[string]string{"group": "site|别的群"}); strings.Contains(v, "路人") {
+		t.Error("应只看这个群")
+	}
+	if out := act("decide", map[string]any{"id": f.cases()[0].Key, "action": Undo}, nil); !out.Reload || out.Toast.Text != "已撤销" {
+		t.Errorf("应撤销：%+v", out)
+	}
+	if out := act("decide", map[string]any{"id": f.cases()[0].Key, "action": Undo}, nil); !strings.Contains(out.Toast.Text, "处理过") {
+		t.Errorf("不能撤销两次：%+v", out.Toast)
+	}
+
+	// 单独的规则和共用的互不影响。
+	act("own", map[string]any{"group": key}, nil)
+	act("enforce", map[string]any{"group": key, "on": false}, nil)
+	form := map[string]any{"level": "strict", "words": "机场推荐\n/便宜.{0,3}节点/", "allow": "github.com", "new_hours": 48, "old_days": 7, "old_messages": 20, "new_links": true, "step1": Mute, "step2": Kick, "step3": Ban,
+		"mute_hours": 12, "forget_days": 30, "tell": TellRoom, "check": true, "check_minutes": 3, "check_keep": "keep", "notices": NoticeAll, "pictures": 0}
+	if out := act("save", map[string]any{"group": key}, form); len(out.Errors) > 0 || !out.Reload {
+		t.Fatalf("应保存：%+v", out)
+	}
+	set, own, _ := f.g.Settings(t.Context(), parseGroup(key))
+	if !own || set.Enforce || !set.CheckKeep || !set.NewLinks || set.MuteHours != 12 || len(set.Words) != 2 || set.Steps != [3]string{Mute, Kick, Ban} {
+		t.Errorf("保存的不对：%+v", set)
+	}
+	if set, _, _ := f.g.Settings(t.Context(), Group{}); !set.Enforce || set.Level != "normal" {
+		t.Errorf("共用的规则不能变：%+v", set)
+	}
+	open("zh", "/rules", map[string]string{"group": key})
+	form["words"], form["mute_hours"], form["step1"] = "/(/", 0, "nuke"
+	if out := act("save", map[string]any{"group": key}, form); out.Errors["words"] == "" || out.Errors["mute_hours"] == "" || out.Errors["step1"] == "" {
+		t.Errorf("应说哪里不对：%+v", out.Errors)
+	}
+	act("share", map[string]any{"group": key}, nil)
+	if _, own, _ := f.g.Settings(t.Context(), parseGroup(key)); own {
+		t.Error("应改回共用的规则")
+	}
+	if out := act("try", nil, map[string]any{"text": ad, "new": true}); len(out.Ops) != 1 {
+		t.Errorf("应说结果：%+v", out)
+	}
+	if list, err := f.Health(t.Context()); err != nil || len(list) != 1 || !list[0].OK {
+		t.Errorf("权限检查不符：%+v %v", list, err)
+	}
+}
+
+func TestDuration(t *testing.T) {
+	for word, want := range map[string]time.Duration{"30m": 30 * time.Minute, "2h": 2 * time.Hour, "3天": 72 * time.Hour, "7D": 7 * 24 * time.Hour, "0h": 0, "h": 0, "2": 0, "12345d": 0} {
+		if got, ok := duration(word); ok != (want > 0) || ok && got != want {
+			t.Errorf("%s：%v %v", word, got, ok)
+		}
+	}
+}

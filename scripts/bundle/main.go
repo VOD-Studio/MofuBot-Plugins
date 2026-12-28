@@ -158,6 +158,11 @@ func pack(dst io.Writer, work string, m plugin.Manifest) error {
 			return err
 		}
 	}
+	if m.ID == "moderation" {
+		if err := add("LICENSE.gozxing", "plugins/moderation/internal/look/LICENSE.gozxing", 0o644); err != nil {
+			return err
+		}
+	}
 	// 停用时后台靠它列出命令和工具。
 	if err := add("capabilities.json", filepath.Join("plugins", m.ID, "capabilities.json"), 0o644); err != nil {
 		return err
@@ -214,6 +219,7 @@ func initialize(program string, m plugin.Manifest) (c plugin.Capabilities, err e
 			plugin.FeatureState, plugin.FeatureBehavior, plugin.FeatureVoice,
 			plugin.FeatureEvents, plugin.FeatureSchedule, plugin.FeatureNotify, plugin.FeatureServices,
 			plugin.FeatureBackground, plugin.FeatureHealth,
+			plugin.FeatureChat, plugin.FeatureModeration,
 		},
 		Granted: granted,
 	}
