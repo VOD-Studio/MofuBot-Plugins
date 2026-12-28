@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	github.com/6tail/lunar-go v1.4.8
 	github.com/VOD-Studio/mofubot v0.2.31
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (
