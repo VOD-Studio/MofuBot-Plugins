@@ -158,7 +158,7 @@ func (n *Notice) news(ctx context.Context, repo string, list []issue.Notice) err
 	next := m
 	var issues, pulls []gh.Issue
 	if wants(list, issue.OnIssue) || wants(list, issue.OnPull) {
-		all, err := n.Desk.GitHub.Newest(ctx, repo, m.Issue)
+		all, _, err := n.Desk.GitHub.Newest(ctx, repo, m.Issue)
 		if err != nil {
 			return err
 		}

@@ -259,3 +259,38 @@ func TestSearchTermsAndTitles(t *testing.T) {
 		}
 	}
 }
+
+// 仓库从这个群里去掉以后，旧卡片上的按钮不能再往下看。
+func TestRemovedRepositoryStopsOldCards(t *testing.T) {
+	b := setup(t)
+	b.command(said(1, "张三三", "/issues"))
+	list := b.last().Buttons
+	b.act("rules", nil, map[string]any{"room:s|telegram:-1001": []any{}, "who": "everyone", "ask": true})
+	n := len(b.group.edits)
+	if got := b.tap("901", list, "张三三", "#7", false); !strings.Contains(got, "不用这个仓库") || len(b.group.edits) != n {
+		t.Error(got)
+	}
+}
+
+// 补充到早就解决的 issue 时，带着修复的新版也要告诉他；评论很多时一条也不漏。
+func TestAddedToSolvedIssue(t *testing.T) {
+	b := story(t)
+	id, _ := complete(b, nil)
+	v := &b.hub.issues[0]
+	v.State, v.Reason, v.Closed, v.Updated = "closed", "completed", b.now.Add(-time.Hour), b.now.Add(-time.Hour)
+	b.act("submit", map[string]any{"id": id}, map[string]any{"title": "断开", "target": "7", "f:steps": "步骤"})
+	if got := b.check(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	var talk []gh.Issue
+	for n := range 100 {
+		talk = append(talk, gh.Issue{Body: "自动", User: gh.User{Login: "x[bot]", Type: "Bot"}, Created: b.now.Add(time.Duration(n+1) * time.Second)})
+	}
+	b.hub.talk = map[string][]gh.Issue{"7": append(talk, gh.Issue{Body: "第 101 条", User: gh.User{Login: "maintainer"}, Created: b.now.Add(2 * time.Minute)})}
+	v.Comments, v.Updated = 101, b.now.Add(2*time.Minute)
+	b.hub.releases = []gh.Release{{Tag: "v3", Published: b.now.Add(3 * time.Minute), Body: "修复 #7", URL: "https://x/v3"}}
+	b.now = b.now.Add(10 * time.Minute)
+	if got := b.check(); len(got) != 1 || !strings.Contains(got[0].Text, "第 101 条") || !strings.Contains(got[0].Text, "v3 发布了，带着") {
+		t.Fatalf("%+v", got)
+	}
+}

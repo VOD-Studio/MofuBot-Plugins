@@ -176,10 +176,11 @@ func (d *Desk) write(ctx context.Context, v *Draft, info Info) {
 	v.Labels = v.Form.Labels
 	v.Private = out.Private
 	files := v.Files // 模型按这个顺序编的号
+	first := v.Lines[max(seed, 0)].Text
 	v.choose(out, seed)
 	v.Title = heading(v.mask(out.Title))
 	if v.Title == "" {
-		v.Title = heading(v.Form.Title + v.Lines[max(seed, 0)].Text)
+		v.Title = heading(v.Form.Title + first)
 	}
 	v.Values = map[string]string{}
 	v.fill(out, files)
