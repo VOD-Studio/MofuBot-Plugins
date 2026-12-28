@@ -1,9 +1,12 @@
 package routine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/VOD-Studio/mofubot/sdk/plugin"
 )
 
 func TestLocalRoutines(t *testing.T) {
@@ -114,5 +117,56 @@ func TestInvalidSchedule(t *testing.T) {
 		if _, err := configure(config); err == nil {
 			t.Fatalf("接受了无效配置 %v", config)
 		}
+	}
+}
+
+func TestStateSnapshotBehaviorAndVoice(t *testing.T) {
+	s, err := configure(map[string]any{"routine": "standard", "cold": "2026-03-07", "timezone": "Asia/Shanghai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 睡眠时段（本地 02:30）：软沉默且频率为 0，带困倦声音提示。
+	sleepAt := time.Date(2026, 3, 6, 18, 30, 0, 0, time.UTC)
+	snap := s.snapshot(sleepAt, "site-1", "persona-abc", "莫芙")
+	if snap.ScopeKind != plugin.PerPersona || snap.Traits == nil || snap.Traits.WakeState != "sleeping" {
+		t.Fatalf("睡眠快照状态不正确：%+v", snap)
+	}
+	if snap.Behavior == nil || snap.Behavior.Silence == nil || snap.Behavior.Silence.Mode != plugin.SilenceSoft {
+		t.Fatalf("睡眠应产出软沉默建议：%+v", snap.Behavior)
+	}
+	if snap.Behavior.FrequencyFactor == nil || *snap.Behavior.FrequencyFactor != 0 {
+		t.Fatalf("睡眠发言倍率应为 0：%+v", snap.Behavior)
+	}
+	if snap.VoiceCue == nil || snap.VoiceCue.Cue != "yawn" {
+		t.Fatalf("睡眠唤醒应带困倦声音提示：%+v", snap.VoiceCue)
+	}
+	if validUntil, err := time.Parse(time.RFC3339, snap.ValidUntil); err != nil || !validUntil.After(sleepAt) {
+		t.Fatalf("ValidUntil 无效：%q %v", snap.ValidUntil, err)
+	}
+
+	// 感冒第二天白天（本地 15:00）：物理标签含 cold、频率降为 0.5、声音带轻微鼻音。
+	coldPeak := time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC)
+	coldSnap := s.snapshot(coldPeak, "site-1", "persona-abc", "莫芙")
+	if coldSnap.Traits == nil || !slices.Contains(coldSnap.Traits.PhysicalTags, "cold") {
+		t.Fatalf("感冒第二天应标记 cold 标签：%+v", coldSnap.Traits)
+	}
+	if coldSnap.Behavior == nil || coldSnap.Behavior.FrequencyFactor == nil || *coldSnap.Behavior.FrequencyFactor != 0.5 {
+		t.Fatalf("感冒高峰频率倍率应为 0.5：%+v", coldSnap.Behavior)
+	}
+	if coldSnap.VoiceCue == nil || coldSnap.VoiceCue.Cue != "sniff" {
+		t.Fatalf("感冒高峰应带鼻音提示：%+v", coldSnap.VoiceCue)
+	}
+}
+
+func TestPersonaIDContinuityAcrossRename(t *testing.T) {
+	s, err := configure(map[string]any{"routine": "standard", "cold": "off", "timezone": "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 4, 10, 15, 0, 0, 0, time.UTC)
+	a := s.snapshot(at, "site-1", "persona-fixed-1", "莫芙")
+	b := s.snapshot(at, "site-1", "persona-fixed-1", "小莫新名字")
+	if a.Summary != b.Summary || a.Behavior.ContextNote != b.Behavior.ContextNote {
+		t.Fatalf("人设改名后按稳定 PersonaID 应保持同一日常：%q vs %q", a.Behavior.ContextNote, b.Behavior.ContextNote)
 	}
 }

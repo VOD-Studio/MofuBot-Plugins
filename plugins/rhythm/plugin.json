@@ -1,16 +1,16 @@
 {
   "id": "rhythm",
   "name": "Daily Rhythm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Give the character plans that last through the day, a sleep schedule and occasional fictional colds. Works in conversation without commands.",
   "locales": {
     "zh": {
       "name": "角色日常",
-      "description": "早上聊过的计划，晚上还能接着聊。角色有自己的作息，偶尔也会着凉、休息、好转。直接聊天就行。"
+      "description": "早上聊过的计划，晚上还能接着聊。角色有自己的作息、睡眠安静期和感冒恢复过程，无需命令自动生效。"
     },
     "ja": {
       "name": "キャラクターの日常",
-      "description": "朝に話した予定の続きを夜に聞けます。生活リズムがあり、ときには風邪をひいて休み、回復します。コマンドは不要です。"
+      "description": "朝に話した予定の続きを夜に聞けます。生活リズムや睡眠時の控えめな発言、風邪の回復過程までコマンド不要で反映されます。"
     }
   },
   "icon": "persona",
@@ -36,10 +36,10 @@
       "label": "Schedule",
       "default": "standard",
       "options": ["early", "standard", "late"],
-      "help": "Usual sleep hours: early 22:00–06:00, standard 23:00–07:00, late 01:00–09:00. This does not mute replies.",
+      "help": "Usual sleep hours: early 22:00–06:00, standard 23:00–07:00, late 01:00–09:00. Lowers unsolicited group chat while sleeping on MofuBot 0.2.27+; mentions, DMs and admins still wake the bot.",
       "locales": {
-        "zh": {"label": "作息", "help": "早睡 early 22 点到 6 点，普通 standard 23 点到 7 点，夜猫子 late 凌晨 1 点到 9 点。只影响聊天背景，不会让机器人静音。"},
-        "ja": {"label": "生活リズム", "help": "就寝時間は早寝 early が 22〜6 時、通常 standard が 23〜7 時、夜型 late が 1〜9 時です。返信は止まりません。"}
+        "zh": {"label": "作息", "help": "早睡 early 22 点到 6 点，普通 standard 23 点到 7 点，夜猫子 late 凌晨 1 点到 9 点。MofuBot 0.2.27+ 会在睡眠期间降低群内主动插话，被 @、私聊和管理员命令照常回应。"},
+        "ja": {"label": "生活リズム", "help": "就寝時間は早寝 early が 22〜6 時、通常 standard が 23〜7 時、夜型 late が 1〜9 時です。MofuBot 0.2.27 以降では睡眠中の自発的なグループ発言を控えつつ、メンション・個別チャット・管理者はそのまま応答します。"}
       }
     },
     {

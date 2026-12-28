@@ -12,15 +12,30 @@ import (
 )
 
 func New() *plugin.Plugin {
-	var day schedule
+	return newWithClock(time.Now)
+}
+
+func newWithClock(now func() time.Time) *plugin.Plugin {
+	var (
+		day      schedule
+		hasState bool
+	)
 	return &plugin.Plugin{
 		Init: func(_ context.Context, _ *plugin.Host, p plugin.InitializeParams) error {
 			var err error
 			day, err = configure(p.Config)
+			hasState = p.HasFeature(plugin.FeatureState)
 			return err
 		},
+		State: func(_ context.Context, in plugin.StateParams) (plugin.StateSnapshot, error) {
+			return day.snapshot(now(), in.Scope.SiteID, in.Scope.PersonaID, in.Scope.Persona), nil
+		},
 		Context: func(_ context.Context, s plugin.Scope) (string, error) {
-			return day.note(time.Now(), s.SiteID, s.Persona), nil
+			if hasState {
+				// 新宿主已从 StateSnapshot.Behavior.ContextNote 获取近况，避免重复注入。
+				return "", nil
+			}
+			return day.note(now(), s.SiteID, cmp.Or(s.PersonaID, s.Persona)), nil
 		},
 	}
 }

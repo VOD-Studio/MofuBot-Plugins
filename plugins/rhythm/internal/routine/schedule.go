@@ -1,8 +1,11 @@
 package routine
 
 import (
+	"cmp"
 	"hash/fnv"
 	"time"
+
+	"github.com/VOD-Studio/mofubot/sdk/plugin"
 )
 
 type schedule struct {
@@ -22,7 +25,16 @@ var plans = [...]struct{ before, during, after string }{
 	{"想用零碎时间折点纸星星", "折了几颗纸星星，还不太圆", "折完一小把纸星星，最后几颗比开头的好看"},
 }
 
-func (s schedule) note(now time.Time, site, persona string) string {
+type phase struct {
+	hour     int
+	weekend  bool
+	stage    int
+	activity string
+	note     string
+	validTo  time.Time
+}
+
+func (s schedule) evaluate(now time.Time, site, personaKey string) phase {
 	local := now.In(s.zone)
 	y, m, d := local.Date()
 	// 以当地日历而非经过的 24 小时推进，跨夏令时也只走一天。
@@ -30,7 +42,7 @@ func (s schedule) note(now time.Time, site, persona string) string {
 	h := fnv.New32a()
 	h.Write([]byte(site))
 	h.Write([]byte{0})
-	h.Write([]byte(persona))
+	h.Write([]byte(personaKey))
 	seed := int64(h.Sum32())
 	hour := (local.Hour() - s.shift + 24) % 24
 	stage := s.coldDay(date, seed)
@@ -64,7 +76,151 @@ func (s schedule) note(now time.Time, site, persona string) string {
 	}
 	const guidance = "角色近况（虚构，仅在相关闲聊时参考，已有约定和人设优先；不要照念、反复诉苦或推断对方身体状况）："
 	health := [...]string{"", "刚着凉，嗓子有点痒，想早点休息。", "昨天开始的感冒还没好，有些没精神。", "感冒已经好转，今天能慢慢恢复平时的安排了。"}
-	return guidance + health[stage] + activity + "。"
+
+	nextHour := time.Date(y, m, d, local.Hour()+1, 0, 0, 0, s.zone)
+	ttl := nextHour.Sub(now)
+	if ttl < 5*time.Minute {
+		ttl = 5 * time.Minute
+	} else if ttl > time.Hour {
+		ttl = time.Hour
+	}
+
+	return phase{
+		hour:     hour,
+		weekend:  weekend,
+		stage:    stage,
+		activity: activity,
+		note:     guidance + health[stage] + activity + "。",
+		validTo:  now.Add(ttl).UTC(),
+	}
+}
+
+func (s schedule) note(now time.Time, site, personaKey string) string {
+	return s.evaluate(now, site, personaKey).note
+}
+
+func f64(v float64) *float64 { return &v }
+
+func (s schedule) snapshot(now time.Time, site, personaID, personaName string) plugin.StateSnapshot {
+	p := s.evaluate(now, site, cmp.Or(personaID, personaName))
+	sleeping := p.hour < 7 || p.hour >= 23
+	windingDown := p.hour >= 22 && !sleeping
+	waking := p.hour >= 7 && p.hour < 9
+
+	traits := &plugin.StateTraits{
+		WakeState: "awake",
+		Energy:    f64(0.85),
+	}
+	var physical []string
+	switch p.stage {
+	case 1:
+		physical = []string{"cold"}
+		traits.Energy = f64(0.6)
+	case 2:
+		physical = []string{"cold"}
+		traits.Energy = f64(0.35)
+	case 3:
+		physical = []string{"cold", "recovering"}
+		traits.Energy = f64(0.7)
+	}
+	traits.PhysicalTags = physical
+
+	behavior := &plugin.BehaviorAdvice{
+		ContextNote: p.note,
+	}
+	var voiceCue *plugin.VoiceCueHint
+	summary := p.activity
+
+	switch {
+	case sleeping:
+		traits.Activity = "sleeping"
+		traits.WakeState = "sleeping"
+		traits.Energy = f64(0.25)
+		summary = "角色正在睡觉"
+		behavior.FrequencyFactor = f64(0)
+		behavior.VoiceBias = f64(0.4)
+		behavior.LengthHint = plugin.LengthBrief
+		behavior.DelayBias = plugin.DelaySlower
+		behavior.Reason = "正在睡觉"
+		behavior.Silence = &plugin.SilenceAdvice{
+			Mode:   plugin.SilenceSoft,
+			Reason: "正在睡觉",
+			Until:  p.validTo.Format(time.RFC3339),
+			WakeOn: []string{"mention", "direct", "admin"},
+		}
+		voiceCue = &plugin.VoiceCueHint{
+			Style: "刚被叫醒，声音轻缓带着一点慵懒困意",
+			Pace:  "slower",
+			Tone:  "drowsy",
+			Cue:   "yawn",
+		}
+	case p.stage == 2:
+		traits.Activity = "resting"
+		summary = "感冒还没好，正在安静休息"
+		behavior.FrequencyFactor = f64(0.5)
+		behavior.VoiceBias = f64(0.5)
+		behavior.LengthHint = plugin.LengthBrief
+		behavior.Reason = "感冒休息中"
+		voiceCue = &plugin.VoiceCueHint{
+			Style: "轻微鼻音，声音略显疲惫但依然温柔",
+			Pace:  "slower",
+			Tone:  "tired",
+			Cue:   "sniff",
+		}
+	case p.stage == 1:
+		traits.Activity = "resting"
+		summary = "刚着凉，嗓子有点痒"
+		behavior.FrequencyFactor = f64(0.75)
+		behavior.VoiceBias = f64(0.75)
+		behavior.Reason = "刚着凉有点没精神"
+		voiceCue = &plugin.VoiceCueHint{
+			Style: "嗓子微干，语气放轻放慢一点",
+			Pace:  "slower",
+			Tone:  "gentle",
+			Cue:   "cough",
+		}
+	case p.stage == 3:
+		traits.Activity = "recovering"
+		summary = "感冒正在好转"
+		behavior.FrequencyFactor = f64(0.85)
+		behavior.Reason = "感冒恢复中"
+	case windingDown:
+		traits.Activity = "winding_down"
+		traits.WakeState = "drowsy"
+		traits.Energy = f64(0.5)
+		behavior.FrequencyFactor = f64(0.65)
+		behavior.VoiceBias = f64(0.7)
+		behavior.Reason = "准备休息了"
+		voiceCue = &plugin.VoiceCueHint{
+			Style: "准备睡了，声音放轻略带困意",
+			Pace:  "slower",
+			Tone:  "drowsy",
+		}
+	case waking:
+		traits.Activity = "waking"
+		traits.WakeState = "drowsy"
+		traits.Energy = f64(0.65)
+		voiceCue = &plugin.VoiceCueHint{
+			Style: "刚起床不久，语气温和略带一点迷糊",
+			Pace:  "slower",
+			Tone:  "drowsy",
+		}
+	case p.hour >= 9 && p.hour < 12 && !p.weekend:
+		traits.Activity = "busy"
+		behavior.FrequencyFactor = f64(0.75)
+		behavior.Reason = "上午手头有些事"
+	default:
+		traits.Activity = "free"
+	}
+
+	return plugin.StateSnapshot{
+		ScopeKind:  plugin.PerPersona,
+		ValidUntil: p.validTo.Format(time.RFC3339),
+		Summary:    summary,
+		Traits:     traits,
+		Behavior:   behavior,
+		VoiceCue:   voiceCue,
+	}
 }
 
 func (s schedule) coldDay(date time.Time, seed int64) int {

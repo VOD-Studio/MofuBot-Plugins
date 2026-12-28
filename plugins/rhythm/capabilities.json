@@ -1,5 +1,6 @@
 {
   "hooks": [
-    "context"
+    "context",
+    "state"
   ]
 }
