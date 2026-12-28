@@ -26,7 +26,8 @@ gh api -X PATCH "$repo" --silent --input - <<'JSON'
   }
 }
 JSON
-gh api -X PUT "$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false --silent
+# 创建发布 PR 与批准评审共用一个仓库开关。工作流只创建、刷新，不批准或合并。
+gh api -X PUT "$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true --silent
 gh api -X PUT "$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=all_external_contributors --silent
 for setting in private-vulnerability-reporting vulnerability-alerts automated-security-fixes immutable-releases; do
     gh api -X PUT "$repo/$setting" --silent
