@@ -159,6 +159,14 @@ func newHub(t *testing.T) *hub {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.comments = append(h.comments, r.PathValue("n")+"|"+in.Body)
+		if h.lose {
+			h.lose = false
+			if h.talk == nil {
+				h.talk = map[string][]gh.Issue{}
+			}
+			h.talk[r.PathValue("n")] = append(h.talk[r.PathValue("n")], gh.Issue{Body: in.Body, Created: start})
+			panic(http.ErrAbortHandler)
+		}
 		w.WriteHeader(http.StatusCreated)
 		reply(w, map[string]string{"html_url": "https://github.com/o/app/issues/7#issuecomment-1"})
 	})
@@ -180,6 +188,13 @@ func (h *hub) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.issues)
+}
+
+// written 列出发出去的评论。
+func (h *hub) written() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.comments)
 }
 
 // group 是假的群。
@@ -648,8 +663,8 @@ func TestAddToExisting(t *testing.T) {
 	if d := b.only(); d.State != issue.Posted || d.Number != 7 {
 		t.Fatalf("%s %s", d.State, d.Note)
 	}
-	if len(b.hub.comments) != 1 || !strings.HasPrefix(b.hub.comments[0], "7|### 复现步骤与现象\n\n步骤") || strings.Contains(b.hub.comments[0], "No response") {
-		t.Errorf("%q", b.hub.comments)
+	if len(b.hub.written()) != 1 || !strings.HasPrefix(b.hub.written()[0], "7|### 复现步骤与现象\n\n步骤") || strings.Contains(b.hub.written()[0], "No response") {
+		t.Errorf("%q", b.hub.written())
 	}
 }
 

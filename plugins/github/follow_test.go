@@ -92,15 +92,21 @@ func TestBrowse(t *testing.T) {
 	}
 	b.track.Wait()
 	e = b.edited()
-	if len(b.hub.comments) != 0 || !strings.Contains(e.Text, "请发日志") || strings.Contains(e.Text, "vless") {
+	if len(b.hub.written()) != 0 || !strings.Contains(e.Text, "请发日志") || strings.Contains(e.Text, "vless") {
 		t.Fatal(e.Text)
 	}
 	if got := b.tap(card, e.Buttons, "钱七七", "发表", true); !strings.Contains(got, "自己") {
 		t.Error(got)
 	}
+	// 写进去了但没有回音，再点一次不能有两份。
+	b.hub.lose = true
 	b.tap(card, e.Buttons, "赵六六", "发表", true)
-	if got := b.tap(card, e.Buttons, "赵六六", "发表", true); !strings.Contains(got, "已经发过") || len(b.hub.comments) != 1 {
-		t.Errorf("%s %q", got, b.hub.comments)
+	if got := b.last().Text; !strings.Contains(got, "没有成功") || len(b.hub.written()) != 1 {
+		t.Errorf("%s %q", got, b.hub.written())
+	}
+	b.tap(card, e.Buttons, "赵六六", "发表", true)
+	if got := b.tap(card, e.Buttons, "赵六六", "发表", true); !strings.Contains(got, "已经发过") || len(b.hub.written()) != 1 {
+		t.Errorf("%s %q", got, b.hub.written())
 	}
 
 	b.command(said(4, "张三三", "/issues 深色"))
@@ -145,6 +151,7 @@ func (b *bench) check() []plugin.ChatSendParams {
 
 func TestTellsTheReporter(t *testing.T) {
 	b := story(t)
+	b.agree()
 	id, form := complete(b, nil)
 	b.act("submit", map[string]any{"id": id}, form)
 	d := b.only()
@@ -209,6 +216,7 @@ func TestTellsTheReporter(t *testing.T) {
 // 仓库特别热闹时一次看不完，下次接着看，不会一直漏掉后面的。
 func TestBusyRepository(t *testing.T) {
 	b := story(t)
+	b.agree()
 	id, form := complete(b, nil)
 	b.act("submit", map[string]any{"id": id}, form)
 	mine := b.only().Number
@@ -275,6 +283,7 @@ func TestRemovedRepositoryStopsOldCards(t *testing.T) {
 // 补充到早就解决的 issue 时，带着修复的新版也要告诉他；评论很多时一条也不漏。
 func TestAddedToSolvedIssue(t *testing.T) {
 	b := story(t)
+	b.agree()
 	id, _ := complete(b, nil)
 	v := &b.hub.issues[0]
 	v.State, v.Reason, v.Closed, v.Updated = "closed", "completed", b.now.Add(-time.Hour), b.now.Add(-time.Hour)
