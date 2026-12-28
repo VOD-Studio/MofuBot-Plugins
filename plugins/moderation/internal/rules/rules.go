@@ -302,6 +302,21 @@ func codes(c Config, m Message, add func(rule, detail string, score int)) {
 		}
 	}
 	add(QR, detail, best)
+	if m.New && c.NewLinks {
+		// 二维码也可以是一句话或 WiFi 密码，只管里面的网址。
+		for _, code := range m.QR {
+			found := Find(code)
+			if len(found) == 0 && strings.Contains(code, "://") {
+				found = []string{code}
+			}
+			for _, link := range found {
+				if rule, _ := place(c, link, true); rule != "" {
+					add(Forbidden, link, sure)
+					return
+				}
+			}
+		}
+	}
 }
 
 func match(word, text, joined string) string {
@@ -355,7 +370,7 @@ func clip(s string) string {
 	return strings.TrimSpace(s)
 }
 
-var address = regexp.MustCompile(`(?i)https?://[^\s<>"，。、）]+|(?:t\.me|[a-z0-9-]+\.(?:com|net|org|cn|cc|top|xyz|vip|io|me|app|dev))(?:/[^\s<>"，。、）]*)?`)
+var address = regexp.MustCompile(`(?i)https?://[^\s<>"，。、）]+|(?:t\.me|(?:[a-z0-9-]+\.)+(?:com|net|org|cn|cc|top|xyz|vip|io|me|app|dev))(?:/[^\s<>"，。、）]*)?`)
 
 // Find 找出一段文字里的网址，平台没有帮忙找的时候用。
 func Find(text string) []string { return address.FindAllString(text, 20) }

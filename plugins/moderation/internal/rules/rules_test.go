@@ -112,6 +112,14 @@ func TestConfig(t *testing.T) {
 	if Check(c, Message{Links: []string{"https://github.com/a"}, New: true}).Ad {
 		t.Error("放行的网址新人也能发")
 	}
+	for code, want := range map[string]bool{"https://blog.example": true, "blog.example.com/a": true, "tg://join?invite=a": true, "https://github.com/a": false, "WIFI:S:home;T:WPA;P:123;;": false, "就是一句话": false, "看 https://github.com/a": false, "看 https://blog.example/a": true} {
+		if v := Check(c, Message{QR: []string{code}, New: true}); v.Ad != want {
+			t.Errorf("新人发二维码 %s 应 %v：%+v", code, want, v.Hits)
+		}
+		if v := Check(c, Message{QR: []string{code}}); v.Ad {
+			t.Errorf("老成员可以发二维码 %s", code)
+		}
+	}
 	m := Message{Text: "兼职找我，私聊"}
 	strict, loose := usual, usual
 	strict.Level, loose.Level = Strict, Loose
