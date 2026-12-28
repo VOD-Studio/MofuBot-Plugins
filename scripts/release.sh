@@ -113,6 +113,9 @@ for manifest in plugins/*/plugin.json; do
             network, capabilities: $capabilities[0], download: $current.download, sha256: $sum,
             versions: ([$current] + ($history | sort_by(.version | split(".") | map(tonumber)) | reverse))}
         + (if .pages then {pages} else {} end)
+        + (if .ui then {ui} else {} end)
+        + (if .permissions then {permissions} else {} end)
+        + (if .requires then {requires} else {} end)
         + (if .min_mofubot then {min_mofubot} else {} end)
     ' "$manifest" >> "$work/offers.jsonl"
 done

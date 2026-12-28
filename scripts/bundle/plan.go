@@ -67,6 +67,16 @@ func checkText(root string, m plugin.Manifest) error {
 			}
 		}
 	}
+	for _, perm := range m.Permissions {
+		if perm.Reason == "" {
+			continue
+		}
+		for _, lang := range languages {
+			if strings.TrimSpace(perm.Locales[lang]) == "" {
+				return fmt.Errorf("权限 %s 缺少 %s 的说明", perm.ID, lang)
+			}
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(root, "notes.json"))
 	if err != nil {
 		return err
@@ -88,7 +98,7 @@ func checkText(root string, m plugin.Manifest) error {
 
 // 页面由清单声明，其余能力由运行中的插件提供。聊天命令不是必选项。
 func checkCapabilities(m plugin.Manifest, c plugin.Capabilities) error {
-	if len(c.Commands)+len(c.Hooks)+len(c.Tools)+len(c.Models)+len(m.Pages) == 0 {
+	if len(c.Commands)+len(c.Hooks)+len(c.Tools)+len(c.Models)+len(c.Events)+len(c.Services)+len(m.Pages)+len(m.UI) == 0 && !c.Health {
 		return errors.New("插件没有提供任何能力")
 	}
 	if err := checkCommands(c.Commands); err != nil {

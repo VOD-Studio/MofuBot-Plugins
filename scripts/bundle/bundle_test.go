@@ -37,6 +37,12 @@ func TestCapabilitiesWithoutChatCommands(t *testing.T) {
 	if err := check(plugin.Capabilities{Hooks: []string{"context"}}); err != nil {
 		t.Errorf("只补充聊天背景不需要命令：%v", err)
 	}
+	if err := check(plugin.Capabilities{Events: []string{"message.created"}}); err != nil {
+		t.Errorf("只订阅事件不需要命令：%v", err)
+	}
+	if err := check(plugin.Capabilities{Health: true}); err != nil {
+		t.Errorf("只提供诊断检查不需要命令：%v", err)
+	}
 	m.Pages = []plugin.PageInfo{{ID: "queue", Title: "Queue"}}
 	if err := check(plugin.Capabilities{}); err != nil {
 		t.Errorf("独立后台页面不需要命令：%v", err)

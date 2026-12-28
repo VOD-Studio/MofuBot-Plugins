@@ -199,7 +199,24 @@ func initialize(program string, m plugin.Manifest) (c plugin.Capabilities, err e
 			config[f.Key] = f.Default
 		}
 	}
-	params := plugin.InitializeParams{DataDir: dataDir, Protocol: m.Protocol, Config: config}
+	var granted []string
+	for _, perm := range m.Permissions {
+		if !perm.Optional {
+			granted = append(granted, perm.ID)
+		}
+	}
+	params := plugin.InitializeParams{
+		DataDir:  dataDir,
+		Protocol: m.Protocol,
+		Config:   config,
+		Features: []string{
+			plugin.FeatureStorage, plugin.FeatureTree, plugin.FeatureApp,
+			plugin.FeatureState, plugin.FeatureBehavior, plugin.FeatureVoice,
+			plugin.FeatureEvents, plugin.FeatureSchedule, plugin.FeatureNotify, plugin.FeatureServices,
+			plugin.FeatureBackground, plugin.FeatureHealth,
+		},
+		Granted: granted,
+	}
 	session := probe{send: json.NewEncoder(in), receive: json.NewDecoder(out)}
 	if err = session.call(plugin.MethodInitialize, params, &c); err == nil {
 		err = session.openPages(m.Pages)
