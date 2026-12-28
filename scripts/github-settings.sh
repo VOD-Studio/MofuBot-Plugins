@@ -4,22 +4,12 @@ set -eu
 cd "$(dirname "$0")/.."
 repo=repos/VOD-Studio/MofuBot-Plugins
 gh api "$repo/branches/main" --silent
-# 旧仓库可能只开放合并提交。先让仓库支持压缩合并，再收紧主线规则。
-gh api -X PATCH "$repo" -F allow_squash_merge=true --silent
-for file in .github/rulesets/*.json; do
-    name=$(jq -r .name "$file")
-    id=$(gh api "$repo/rulesets?includes_parents=false&per_page=100" | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')
-    if [ -n "$id" ]; then
-        gh api -X PUT "$repo/rulesets/$id" --input "$file" --silent
-    else
-        gh api -X POST "$repo/rulesets" --input "$file" --silent
-    fi
-done
+# 主线规则按目标分支生效。普通 PR 保留合并提交，发布清单使用压缩合并。
 gh api -X PATCH "$repo" --silent --input - <<'JSON'
 {
   "default_branch": "main",
   "delete_branch_on_merge": true,
-  "allow_merge_commit": false,
+  "allow_merge_commit": true,
   "allow_squash_merge": true,
   "squash_merge_commit_title": "PR_TITLE",
   "squash_merge_commit_message": "BLANK",
@@ -30,6 +20,15 @@ gh api -X PATCH "$repo" --silent --input - <<'JSON'
   }
 }
 JSON
+for file in .github/rulesets/*.json; do
+    name=$(jq -r .name "$file")
+    id=$(gh api "$repo/rulesets?includes_parents=false&per_page=100" | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')
+    if [ -n "$id" ]; then
+        gh api -X PUT "$repo/rulesets/$id" --input "$file" --silent
+    else
+        gh api -X POST "$repo/rulesets" --input "$file" --silent
+    fi
+done
 # 创建发布 PR 与批准评审共用一个仓库开关。工作流只创建、刷新，不批准或合并。
 gh api -X PUT "$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true --silent
 gh api -X PUT "$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=all_external_contributors --silent

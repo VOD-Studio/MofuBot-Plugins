@@ -29,7 +29,7 @@ title=$(jq -r '
         else "add \($new | plugins), update \($updated)" end)
 ' "$work/changes.json")
 {
-    echo 'Merging this PR publishes the versions below and updates the plugin catalog.'
+    echo 'Use **Squash and merge** to publish the versions below and update the plugin catalog.'
     echo
     echo '| Plugin | Current | New | Minimum MofuBot |'
     echo '| --- | --- | --- | --- |'

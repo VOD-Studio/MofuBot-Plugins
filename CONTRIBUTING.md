@@ -7,7 +7,7 @@
 1. 从 `main` 拉分支。使用 `go.mod` 指定的 Go 版本，准备 Git、Make、Bash、jq、ShellCheck、unzip 和 shasum。仓库依赖已发布的 [Go 插件 SDK](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md)，无需检出主程序。
 2. 按下方规范在 `plugins/<id>/` 内开发。目录名和清单的 `id` 必须一致。写明命令、配置、联网时会发送的数据和数据源的使用条件，更新[中文](README.md)和[英文](README.en.md)列表。
 3. 提高受影响插件的 `major.minor.patch` 版本。例如修改 `internal/dates` 时，万年历和摸鱼日历都要升版。外部模块升级也要检查使用者。只改测试、文档或交付流程不需要给插件升版。
-4. 提交和 PR 标题采用 Conventional Commits 格式，例如 `feat(weather): support regional forecasts`。同步最新 `main`、通过 `CI OK` 并解决评审讨论后，使用 **Squash and merge** 合入。主线每个 PR 保留一条提交，默认使用 PR 标题。
+4. 提交和 PR 标题采用 Conventional Commits 格式，例如 `feat(weather): support regional forecasts`。同步最新 `main`、通过 `CI OK` 并解决评审讨论后，普通 PR 使用 **Create a merge commit** 合入，保留各次提交。只有下方的发布清单 PR 使用压缩合并。
 
 ## 官方插件的目录和依赖
 
@@ -71,7 +71,7 @@ make package  # 另行构建所有插件，方便在本机上传 ZIP 试用
 
 普通合并不发包。受保护的 `main` 有待发布插件时，Actions 自动创建或更新 `release/plugins` → `main` 的发布 PR。新版本未发布前可以继续完善同一版本及其更新说明。不要手改 `releases.json` 或向发布分支推送提交；它只记录已批准的各插件版本。
 
-管理员核对本批变更、最低宿主版本及最新检查结果，手动合并发布 PR 后才会发布。若 GitHub 要求批准机器人发起的检查，先点 **Approve and run workflows**。工作流不批准、不合并 PR。手动运行 CI 只刷新待发布 PR；没有待发布版本时可重建市场目录，不能用来跳过发布审批。
+管理员核对本批变更、最低宿主版本及最新检查结果后，对 `release/plugins` → `main` 的发布 PR 选择 **Squash and merge**。这条提交只记录本批版本清单，不改变插件代码的提交历史。若 GitHub 要求批准机器人发起的检查，先点 **Approve and run workflows**。工作流不批准、不合并 PR。手动运行 CI 只刷新待发布 PR；没有待发布版本时可重建市场目录，不能用来跳过发布审批。
 
 - 复用本次校验过的安装包，按摘要签发构建证明。新包内每个可执行文件旁都有一份 `.cdx.json` 格式的 CycloneDX 依赖清单。
 - 每个插件创建独立的 `<id>/v<版本>` 草稿，核对 GitHub 接收的附件摘要，再公开发布。不可变发布启用前的八个 `1.0.0` 包没有构建证明，沿用时与[首发摘要](scripts/legacy.sha256)核对。
