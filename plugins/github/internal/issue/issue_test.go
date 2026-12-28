@@ -33,7 +33,7 @@ func TestPeriod(t *testing.T) {
 func TestCalm(t *testing.T) {
 	in := "@State 和 a@b.c，`@x`\n```\n@Entry\n```\n(@me) @a"
 	want := "@<!-- -->State 和 a@b.c，`@x`\n```\n@Entry\n```\n(@<!-- -->me) @<!-- -->a"
-	if got := calm(in); got != want {
+	if got := Calm(in); got != want {
 		t.Errorf("%q", got)
 	}
 }

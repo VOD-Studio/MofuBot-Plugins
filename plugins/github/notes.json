@@ -1,4 +1,10 @@
 {
+  "1.1.0": {
+    "min_mofubot": "0.2.35",
+    "en": "/issues lists, searches and opens issues in the chat, where admins can comment, close and reopen. People hear back when their issue gets a reply, is closed, or ships in a release.",
+    "zh": "新增 /issues，在群里查看、搜索 issue，群管理员可以评论、关闭和重新打开。有人回复、解决或新版发布时，会告诉反馈的人。",
+    "ja": "/issues で issue を一覧、検索、表示できます。グループの管理者はコメント、クローズ、再オープンも可能です。返信、解決、リリースのときは報告した人に知らせます。"
+  },
   "1.0.0": {
     "min_mofubot": "0.2.35",
     "en": "Reply to a message with /issue to draft a GitHub issue from it, with pictures and videos. Check and post it from the admin panel.",

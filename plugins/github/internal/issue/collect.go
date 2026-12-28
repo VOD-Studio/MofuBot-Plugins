@@ -144,7 +144,7 @@ func (v *Draft) take(list []plugin.ChatMessage) {
 		if m.Forward != nil && text != "" {
 			text = "（转发别人的话）" + text
 		}
-		v.Lines = append(v.Lines, Line{ID: m.ID, By: v.party(m.Sender.ID), At: m.SentAt, Text: v.mask(clip(text, 1500)), Reply: m.ReplyTo})
+		v.Lines = append(v.Lines, Line{ID: m.ID, By: v.party(m.Sender.ID), At: m.SentAt, Text: v.mask(Clip(text, 1500)), Reply: m.ReplyTo})
 	}
 }
 
@@ -227,7 +227,7 @@ func (d *Desk) fetchLog(ctx context.Context, v *Draft, room plugin.RoomRef, by i
 	if r := []rune(text); len(r) > maxLog {
 		text = "（前面的省略了）\n" + string(r[len(r)-maxLog:])
 	}
-	v.Files = append(v.Files, File{By: by, Name: v.mask(clip(a.Name, 60)), Text: text})
+	v.Files = append(v.Files, File{By: by, Name: v.mask(Clip(a.Name, 60)), Text: text})
 	return nil
 }
 

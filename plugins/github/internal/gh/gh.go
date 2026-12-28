@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -269,8 +270,24 @@ type Issue struct {
 	State  string `json:"state"`
 	URL    string `json:"html_url"`
 	Body   string `json:"body"`
+	// Reason 是关闭的原因：completed、not_planned 或 duplicate。
+	Reason   string    `json:"state_reason"`
+	Comments int       `json:"comments"`
+	Created  time.Time `json:"created_at"`
+	Updated  time.Time `json:"updated_at"`
+	Closed   time.Time `json:"closed_at"`
+	Labels   []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	User User `json:"user"`
 	// Pull 不为空时其实是 PR。
 	Pull *struct{} `json:"pull_request"`
+}
+
+// User 是 GitHub 上的一个账号，Type 是 User、Bot 或 Organization。
+type User struct {
+	Login string `json:"login"`
+	Type  string `json:"type"`
 }
 
 // Recent 列出最近新建的 issue，新的在前。
@@ -310,6 +327,67 @@ func (c *Client) Get(ctx context.Context, repo string, number int) (v Issue, err
 	}
 	return v, nil
 }
+
+// Listed 按条件列出 issue，新的在前。more 表示还有下一页，因为 GitHub 把 PR 也混在里面，一页可能不满。
+func (c *Client) Listed(ctx context.Context, repo, state string, page, size int) (out []Issue, more bool, err error) {
+	var list []Issue
+	if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=%s&sort=created&direction=desc&per_page=%d&page=%d", repo, state, size, page), &list); err != nil {
+		return nil, false, err
+	}
+	return slices.DeleteFunc(list, func(v Issue) bool { return v.Pull != nil }), len(list) == size, nil
+}
+
+// Changed 列出 since 之后有变化的 issue 和 PR，旧的在前，最多 300 个。
+func (c *Client) Changed(ctx context.Context, repo string, since time.Time) ([]Issue, error) {
+	var out []Issue
+	for page := 1; page <= 3; page++ {
+		var list []Issue
+		if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=all&sort=updated&direction=asc&per_page=100&page=%d&since=%s", repo, page, url.QueryEscape(since.UTC().Format(time.RFC3339))), &list); err != nil {
+			return nil, err
+		}
+		out = append(out, list...)
+		if len(list) < 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// SetState 关闭或重新打开一个 issue。reason 只在关闭时用，completed 或 not_planned。
+func (c *Client) SetState(ctx context.Context, repo string, number int, state, reason string) (v Issue, err error) {
+	in := map[string]string{"state": state}
+	if state == "closed" {
+		in["state_reason"] = reason
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return v, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return v, c.do(ctx, http.MethodPatch, fmt.Sprintf("%s/repos/%s/issues/%d", c.API, repo, number), raw, "application/json", &v)
+}
+
+// Release 是一个发布的版本。
+type Release struct {
+	Tag        string    `json:"tag_name"`
+	Name       string    `json:"name"`
+	Body       string    `json:"body"`
+	URL        string    `json:"html_url"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
+	Published  time.Time `json:"published_at"`
+}
+
+// Releases 列出最近发布的版本，新的在前，不含草稿。
+func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
+	var out []Release
+	err := c.get(ctx, "/repos/"+repo+"/releases?per_page=20", &out)
+	return slices.DeleteFunc(out, func(r Release) bool { return r.Draft || r.Published.IsZero() }), err
+}
+
+// Me 返回令牌是哪个账号的。
+func (c *Client) Me(ctx context.Context) (u User, err error) { return u, c.get(ctx, "/user", &u) }
 
 // NewIssue 是要新建的 issue。
 type NewIssue struct {

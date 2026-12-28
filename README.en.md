@@ -75,6 +75,8 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 | Write it yourself | `/issue Disconnects after switching networks`, also as a picture caption |
 | Pick a repository | `/issue name` when the chat has several. The first is the default |
 | Add missing details | Reply to the bot's message with text or pictures |
+| Read issues | `/issues` lists open ones, `/issues word` searches titles, `/issues 12` opens #12. You can also just ask the bot whether something was reported |
+| Comment, close, reopen | Chat admins reply to the message about #12 to comment, after a confirmation, and use the buttons to close or reopen it. This can be turned off in the admin panel |
 
 **Before anything is posted**
 
@@ -85,7 +87,9 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 - Possible vulnerabilities are held back, with a link to the repository's private reporting page.
 - Nothing is posted until an admin confirms. If the connection drops, trying again checks GitHub first, so it isn't posted twice.
 
-**What is sent**: masked text and up to four pictures go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media is deleted once posted or dropped, and drafts left alone are deleted after 30 days.
+**Follow-up**: with the scheduled tasks permission, posted issues are checked every 10 minutes. The person who reported it gets a private message when a maintainer replies, when it is closed or reopened, and when a release follows the fix. If the bot can't message them, they are mentioned in the chat. They can turn this off, and it ends 180 days after posting.
+
+**What is sent**: masked text and up to four pictures go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media and messages are deleted once posted or dropped, and drafts left alone are deleted after 30 days.
 
 **Limits**: Telegram lets bots download files up to 20 MB. GitHub accepts images up to 10 MB, and videos up to 10 MB or 100 MB on paid plans. Uploads use the same endpoint as [GitHub CLI `--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli). GitHub has not documented it, and uploaded files can't be deleted. GitHub Enterprise Server is not supported.
 

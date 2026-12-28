@@ -283,9 +283,9 @@ func (v *Draft) Body() string {
 		sheet.Fields = slices.DeleteFunc(slices.Clone(sheet.Fields), func(f form.Field) bool {
 			return f.Kind == form.Checkboxes || strings.TrimSpace(v.Values[f.ID]) == ""
 		})
-		b.WriteString(calm(sheet.Body(v.Values)))
+		b.WriteString(Calm(sheet.Body(v.Values)))
 	} else {
-		b.WriteString(calm(v.Form.Body(v.Values)))
+		b.WriteString(Calm(v.Form.Body(v.Values)))
 	}
 	first := true
 	for _, m := range v.Media {
@@ -308,8 +308,8 @@ func (v *Draft) Body() string {
 
 var ping = regexp.MustCompile("(?s)```+.*?(?:\n```+|$)|`[^`\n]*`|(^|[^\\w@/`])@([A-Za-z0-9])")
 
-// calm 让正文里的 @ 不会提醒 GitHub 上同名的人，显示出来不变。代码里的本来就不会提醒。
-func calm(s string) string {
+// Calm 让正文里的 @ 不会提醒 GitHub 上同名的人，显示出来不变。代码里的本来就不会提醒。
+func Calm(s string) string {
 	return ping.ReplaceAllStringFunc(s, func(m string) string {
 		if strings.HasPrefix(m, "`") {
 			return m

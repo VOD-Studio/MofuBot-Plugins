@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 )
 
 var (
@@ -35,13 +37,39 @@ func (d *Desk) alike(ctx context.Context, repo, title string, info Info) []Simil
 		}
 		seen[v.Number] = true
 		if s := dice(mine, pairs(v.Title)); s >= 0.4 {
-			out = append(out, Similar{v.Number, clip(v.Title, 200), v.State, v.URL, s})
+			out = append(out, Similar{v.Number, Clip(v.Title, 200), v.State, v.URL, s})
 		}
 	}
 	slices.SortFunc(out, func(a, b Similar) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Number, a.Number))
 	})
 	return out[:min(len(out), 5)]
+}
+
+// Find 按标题找 issue，最像的在前。
+func (d *Desk) Find(ctx context.Context, repo, query string) ([]gh.Issue, error) {
+	list, _, err := d.GitHub.Listed(ctx, repo, "all", 1, 100)
+	if err != nil {
+		return nil, err
+	}
+	words := strings.Fields(strings.ToLower(query))
+	list = slices.DeleteFunc(list, func(v gh.Issue) bool {
+		title := strings.ToLower(v.Title)
+		return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(title, w) })
+	})
+	found, err := d.GitHub.Search(ctx, repo, query)
+	if err != nil {
+		if len(list) > 0 {
+			return list, nil
+		}
+		return nil, err
+	}
+	for _, v := range found {
+		if v.Pull == nil && !slices.ContainsFunc(list, func(x gh.Issue) bool { return x.Number == v.Number }) {
+			list = append(list, v)
+		}
+	}
+	return list, nil
 }
 
 // anchors 挑出最有特点的两个词去搜。

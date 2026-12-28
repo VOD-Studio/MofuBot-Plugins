@@ -13,6 +13,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
@@ -22,8 +23,9 @@ const pageSize = 30
 
 // Board 是后台的界面。
 type Board struct {
-	Desk *issue.Desk
-	Zone *time.Location
+	Desk   *issue.Desk
+	Follow *follow.Follow
+	Zone   *time.Location
 }
 
 // Handler 返回要登记的界面。
@@ -593,8 +595,20 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 			{Value: issue.Everyone, Label: l.t("所有人", "Everyone", "全員")}, {Value: issue.Managers, Label: l.t("群管理员", "Chat admins", "グループの管理者")}}},
 		ui.Field{Key: "ask", Kind: "boolean", Label: l.t("公开之前先问本人", "Ask people before their words become public", "公開する前に本人に聞く"), Value: !set.Quiet,
 			Help: l.t("仓库是公开的时候，在群里问说话的人愿不愿意。不愿意的，他说的话和发的图都不用。", "For public repositories, asks in the chat. If someone says no, their words and pictures are left out.", "公開リポジトリのとき、発言した人にグループで確認します。断った人の発言と画像は使いません。")},
+		ui.Field{Key: "manage", Kind: "boolean", Label: l.t("群管理员可以在群里评论、关闭和重新打开 issue", "Chat admins can comment on, close and reopen issues", "グループの管理者が issue にコメント、クローズ、再オープンできる"), Value: !set.Locked,
+			Help: l.t("都用令牌的账号操作。评论发表之前会先给他看一遍。", "Everything is done as the token's account. A comment is shown for confirmation before it is posted.", "すべてトークンのアカウントで行います。コメントは投稿前に確認が出ます。")},
+		ui.Field{Key: "tell", Kind: "boolean", Label: l.t("有进展时告诉反馈的人", "Tell people when their issue moves", "進展があったら報告した人に知らせる"), Value: !set.Silent, Note: b.schedule(ctx, l),
+			Help: l.t("有人回复、关闭、重新打开，或新版带着修复发布时，私聊告诉他。他没有找过机器人时在群里 @ 他。", "Sends a private message on replies, closing, reopening and the release with the fix. If the bot can't message them, they are mentioned in the chat.", "返信、クローズ、再オープン、修正を含むリリースのときに個別に知らせます。送れないときはグループでメンションします。")},
 		ui.Button{ID: "keep", Label: l.t("保存", "Save", "保存"), Look: "primary", Action: ui.Action{Do: "rules", Form: "rules"}})
 	return append(out, ui.Form{ID: "rules", Submit: &ui.Action{Do: "rules"}, Children: fields}), nil
+}
+
+// schedule 在没有定时权限时说明怎么办。
+func (b *Board) schedule(ctx context.Context, l lang) string {
+	if b.Follow.Arrange(ctx) == nil {
+		return ""
+	}
+	return l.t("要先在插件的权限里允许“定时任务”。", "Allow scheduled tasks in the plugin's permissions first.", "先にプラグインの権限で定期実行を許可してください。")
 }
 
 // check 说明一个仓库能不能用。
@@ -689,8 +703,10 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 			if who, _ := r.Form["who"].(string); who == issue.Managers || who == issue.Everyone {
 				s.Who = who
 			}
-			if ask, ok := r.Form["ask"].(bool); ok {
-				s.Quiet = !ask
+			for key, off := range map[string]*bool{"ask": &s.Quiet, "manage": &s.Locked, "tell": &s.Silent} {
+				if on, ok := r.Form[key].(bool); ok {
+					*off = !on
+				}
 			}
 			return nil
 		})
