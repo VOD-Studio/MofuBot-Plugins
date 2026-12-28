@@ -40,6 +40,17 @@ func TestFollowWaitsForEvidenceOfAStableFix(t *testing.T) {
 	}
 }
 
+func TestFollowDoesNotExposePrivateReleaseTag(t *testing.T) {
+	f := followFixtureFor(t, "telegram:1")
+	v := &f.hub.issues[0]
+	v.State, v.Reason, v.Closed = "closed", "completed", v.Updated
+	f.hub.releases = []gh.Release{{Tag: "build-jane@example.org", URL: "https://github.com/o/app/releases/tag/build-jane%40example.org", Published: f.now, Body: "Fix #7"}}
+	got := f.check()
+	if len(got) != 1 || strings.Contains(got[0].Text, "jane") || !strings.Contains(got[0].Text, "https://github.com/o/app/releases") {
+		t.Fatalf("修复通知不应从标签或网址带出邮箱：%+v", got)
+	}
+}
+
 func TestFollowDoesNotTreatEveryCloseAsFixed(t *testing.T) {
 	for reason, text := range map[string]string{"not_planned": "暂时不处理", "duplicate": "和别的 issue 重复", "": "未说明是否已解决"} {
 		t.Run(text, func(t *testing.T) {
