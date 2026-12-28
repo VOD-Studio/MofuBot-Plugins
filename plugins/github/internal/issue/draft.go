@@ -33,16 +33,27 @@ const (
 
 // Draft 是一份草稿。里面只有遮过的文字，没有遮过的不保存。
 type Draft struct {
-	ID    string         `json:"id"`
-	State string         `json:"state"`
-	Repo  string         `json:"repo"`
-	Room  plugin.RoomRef `json:"room"`
+	ID            string         `json:"id"`
+	State         string         `json:"state"`
+	Repo          string         `json:"repo"`
+	Room          plugin.RoomRef `json:"room"`
+	RepoID        int64          `json:"repo_id,omitempty"`
+	RepoPrivate   bool           `json:"repo_private,omitempty"`
+	RequirePublic bool           `json:"require_public,omitempty"`
+	// MadePrivate 记录私有草稿。不论设置是否免问，转为公开时都必须取得同意。
+	MadePrivate bool `json:"made_private,omitempty"`
+	Organizing  bool `json:"organizing,omitempty"`
+	LocalOnly   bool `json:"local_only,omitempty"`
+	Material    int  `json:"material,omitempty"`
+	// ModelSources 包括可能影响模型输出、但未必被模型保留的材料作者。
+	ModelSources []int `json:"model_sources,omitempty"`
 	// RoomName 是当时的群名。
 	RoomName string `json:"room_name,omitempty"`
 	// Seed 是被回复的那条消息，按时间整理时是最早有关的一条。
-	Seed    string    `json:"seed"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	Seed             string    `json:"seed"`
+	CommandMediaLine string    `json:"command_media_line,omitempty"`
+	Created          time.Time `json:"created"`
+	Updated          time.Time `json:"updated"`
 
 	People []Party `json:"people"`
 	// Starter 和 Reporter 是 People 里的位置：谁发的命令，谁遇到的问题。
@@ -57,12 +68,14 @@ type Draft struct {
 	// Sheet 在上面几项变了以后加一，页面上的表单靠它知道要换成新的内容。
 	Sheet int `json:"sheet,omitempty"`
 	// Seen 是从图里读出来的栏目，要请管理员核对。
-	Seen  []string `json:"seen,omitempty"`
-	Media []Media  `json:"media,omitempty"`
-	Files []File   `json:"files,omitempty"`
+	Seen    []string `json:"seen,omitempty"`
+	Media   []Media  `json:"media,omitempty"`
+	Uploads []Upload `json:"uploads,omitempty"`
+	Files   []File   `json:"files,omitempty"`
 	// Private 表示说的像是安全问题，不能直接公开。
-	Private bool      `json:"private,omitempty"`
-	Similar []Similar `json:"similar,omitempty"`
+	Private  bool      `json:"private,omitempty"`
+	Similar  []Similar `json:"similar,omitempty"`
+	Searched bool      `json:"searched,omitempty"`
 	// Target 不为 0 时追加到这个 issue，不新建。
 	Target int `json:"target,omitempty"`
 
@@ -87,6 +100,7 @@ type Party struct {
 	Alias string `json:"alias"`
 	// Consent 为空表示还没回答。
 	Consent string `json:"consent,omitempty"`
+	Model   string `json:"model,omitempty"`
 }
 
 // Line 是收进来的一条消息。
@@ -96,7 +110,8 @@ type Line struct {
 	At   int64  `json:"at"`
 	Text string `json:"text"`
 	// Reply 是回复的那一条的编号。
-	Reply string `json:"reply,omitempty"`
+	Reply      string `json:"reply,omitempty"`
+	Supplement bool   `json:"supplement,omitempty"`
 }
 
 // Media 是一张图片或一段视频，存在插件的文件夹里，提交或放弃后删掉。
@@ -112,6 +127,12 @@ type Media struct {
 	Pick bool `json:"pick,omitempty"`
 	// URL 是传到 GitHub 以后的网址，有了就不再传第二次。
 	URL string `json:"url,omitempty"`
+}
+
+// Upload 记录一次可能无法撤回的远端上传，即使从草稿去掉附件也保留。
+type Upload struct {
+	Name string `json:"name"`
+	URL  string `json:"url,omitempty"`
 }
 
 // File 是群友发的日志这类文本文件，内容已经遮过。
@@ -141,9 +162,16 @@ func (d *Draft) asks() []form.Field {
 
 // Silent 列出还没回答愿不愿意公开的人。
 func (d *Draft) Silent() []Party {
+	if !d.RequirePublic {
+		return nil
+	}
+	return d.unapproved()
+}
+
+func (d *Draft) unapproved() []Party {
 	var out []Party
-	for _, p := range d.People {
-		if p.Consent == "" {
+	for i, p := range d.People {
+		if d.spoke(i) && p.Consent != Agreed {
 			out = append(out, p)
 		}
 	}
@@ -156,7 +184,20 @@ func (d *Draft) party(id string) int {
 
 // spoke 表示草稿里用到了他说的话。名字要遮住的人不一定用到了。
 func (d *Draft) spoke(i int) bool {
-	return i >= 0 && slices.ContainsFunc(d.Lines, func(l Line) bool { return l.By == i })
+	return i >= 0 && (slices.Contains(d.ModelSources, i) || slices.ContainsFunc(d.Lines, func(l Line) bool { return l.By == i }))
+}
+
+func (d *Draft) modelPeople() []Party {
+	if d.LocalOnly {
+		return nil
+	}
+	var out []Party
+	for i, p := range d.People {
+		if p.Model == "" && slices.ContainsFunc(d.Lines, func(l Line) bool { return l.By == i && (d.Organizing || l.Supplement) }) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // join 返回这个人在 People 里的位置，没有时加进去。

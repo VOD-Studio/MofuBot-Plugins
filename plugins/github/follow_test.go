@@ -193,7 +193,8 @@ func TestTellsTheReporter(t *testing.T) {
 		{Tag: "v2.0", Published: b.now.Add(time.Minute), Body: "别的 #" + key + "9", URL: "https://x/v2.0"},
 		{Tag: "v1.9", Published: b.now.Add(-24 * time.Hour), Body: "#" + key, URL: "https://x/v1.9"},
 	}
-	if got = b.check(); len(got) != 1 || !strings.Contains(got[0].Text, "v2.1 发布了，带着") {
+	b.now = b.now.Add(10 * time.Minute)
+	if got = b.check(); len(got) != 1 || !strings.Contains(got[0].Text, "v2.1 的发行说明明确提到修复") {
 		t.Fatalf("%+v", got)
 	}
 	if got = b.check(); len(got) != 0 {
@@ -299,7 +300,7 @@ func TestAddedToSolvedIssue(t *testing.T) {
 	v.Comments, v.Updated = 101, b.now.Add(2*time.Minute)
 	b.hub.releases = []gh.Release{{Tag: "v3", Published: b.now.Add(3 * time.Minute), Body: "修复 #7", URL: "https://x/v3"}}
 	b.now = b.now.Add(10 * time.Minute)
-	if got := b.check(); len(got) != 1 || !strings.Contains(got[0].Text, "第 101 条") || !strings.Contains(got[0].Text, "v3 发布了，带着") {
+	if got := b.check(); len(got) != 1 || !strings.Contains(got[0].Text, "第 101 条") || !strings.Contains(got[0].Text, "v3 的发行说明明确提到修复") {
 		t.Fatalf("%+v", got)
 	}
 }
