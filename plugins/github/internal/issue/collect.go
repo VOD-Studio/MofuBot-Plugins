@@ -166,7 +166,7 @@ func (d *Desk) fetch(ctx context.Context, v *Draft, list []plugin.ChatMessage) {
 			var err error
 			switch {
 			case a.Kind == "file" && logFile(a) && len(v.Files) < maxFiles:
-				err = d.fetchLog(ctx, v, m.Room, by, a)
+				err = d.fetchLog(ctx, v, m, by, a)
 			case a.Kind == "image" || a.Kind == "animation" || a.Kind == "video" || a.Kind == "file" && (strings.HasPrefix(a.MIME, "image/") || strings.HasPrefix(a.MIME, "video/")):
 				if len(v.Media) >= maxMedia {
 					err = errors.New("最多收 20 个")
@@ -215,8 +215,8 @@ func (d *Desk) read(ctx context.Context, room plugin.RoomRef, ref, name string) 
 	return os.ReadFile(f.Path)
 }
 
-func (d *Desk) fetchLog(ctx context.Context, v *Draft, room plugin.RoomRef, by int, a plugin.Attachment) error {
-	raw, err := d.read(ctx, room, a.Ref, a.Name)
+func (d *Desk) fetchLog(ctx context.Context, v *Draft, m plugin.ChatMessage, by int, a plugin.Attachment) error {
+	raw, err := d.read(ctx, m.Room, a.Ref, a.Name)
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func (d *Desk) fetchLog(ctx context.Context, v *Draft, room plugin.RoomRef, by i
 	if r := []rune(text); len(r) > maxLog {
 		text = "（前面的省略了）\n" + string(r[len(r)-maxLog:])
 	}
-	v.Files = append(v.Files, File{By: by, Name: v.mask(clip(a.Name, 60)), Text: text})
+	v.Files = append(v.Files, File{Line: m.ID, By: by, Name: v.mask(clip(a.Name, 60)), Text: text})
 	return nil
 }
 

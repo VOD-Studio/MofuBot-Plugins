@@ -174,13 +174,14 @@ func (d *Desk) write(ctx context.Context, v *Draft, info Info) {
 	v.Form = form.Set{Templates: sheets}.Find(out.Template)
 	v.Labels = v.Form.Labels
 	v.Private = out.Private
+	files := v.Files // 模型按这个顺序编的号
 	v.choose(out, seed)
 	v.Title = heading(v.mask(out.Title))
 	if v.Title == "" {
 		v.Title = heading(v.Form.Title + v.Lines[max(seed, 0)].Text)
 	}
 	v.Values = map[string]string{}
-	v.fill(out)
+	v.fill(out, files)
 }
 
 // choose 只留下和问题有关的消息，并定下是谁反馈的。
@@ -221,6 +222,7 @@ func (v *Draft) choose(out answer, seed int) {
 	}
 	v.Lines = lines
 	v.Media = slices.DeleteFunc(v.Media, func(m Media) bool { return !stay[m.Line] })
+	v.Files = slices.DeleteFunc(slices.Clone(v.Files), func(f File) bool { return !stay[f.Line] })
 }
 
 var (
@@ -228,8 +230,8 @@ var (
 	insert = regexp.MustCompile(`\{\{\s*文件\s*(\d+)\s*\}\}`)
 )
 
-// fill 把模型写的内容填进空着的栏目，不改已经有的。
-func (v *Draft) fill(out answer) {
+// fill 把模型写的内容填进空着的栏目，不改已经有的。files 是给模型看的文件，去掉了的那些不能写进来。
+func (v *Draft) fill(out answer, files []File) {
 	source := v.words()
 	for _, f := range v.Form.Fields {
 		raw, ok := out.Fields[f.ID]
@@ -253,10 +255,10 @@ func (v *Draft) fill(out answer) {
 			text = insert.ReplaceAllStringFunc(text, func(s string) string {
 				n := 0
 				_, _ = fmt.Sscan(insert.FindStringSubmatch(s)[1], &n)
-				if n < 1 || n > len(v.Files) {
+				if n < 1 || n > len(files) || !slices.Contains(v.Files, files[n-1]) {
 					return ""
 				}
-				return v.Files[n-1].Text
+				return files[n-1].Text
 			})
 		}
 		if text = v.mask(text); text == "" {
@@ -362,5 +364,5 @@ func (d *Desk) reply(ctx context.Context, v *Draft, text string) {
 		v.note("群友补充了内容，但没有自动填进去，请看左边的原话")
 		return
 	}
-	v.fill(out)
+	v.fill(out, v.Files)
 }
