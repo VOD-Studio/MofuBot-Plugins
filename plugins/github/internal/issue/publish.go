@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
@@ -250,11 +251,13 @@ func mark(id string) string { return "<!-- mofubot-issue: " + id + " -->" }
 // landed 找上次提交有没有写进去。
 func (d *Desk) landed(ctx context.Context, v Draft) (gh.Issue, error) {
 	var list []gh.Issue
+	var more bool
 	var err error
+	after := v.Created.Add(-time.Hour) // 两边的时钟可能差一点
 	if v.Target > 0 {
-		list, err = d.GitHub.Comments(ctx, v.Repo, v.Target, v.Created)
+		list, err = d.GitHub.Comments(ctx, v.Repo, v.Target, after)
 	} else {
-		list, err = d.GitHub.Recent(ctx, v.Repo, 50)
+		list, more, err = d.GitHub.Newest(ctx, v.Repo, after)
 	}
 	if err != nil {
 		return gh.Issue{}, err
@@ -266,6 +269,9 @@ func (d *Desk) landed(ctx context.Context, v Draft) (gh.Issue, error) {
 			}
 			return one, nil
 		}
+	}
+	if more {
+		return gh.Issue{}, errors.New("后来新建的 issue 太多，没法核对有没有提交过，请到 GitHub 上看一眼")
 	}
 	return gh.Issue{}, nil
 }
