@@ -1,0 +1,13 @@
+{
+  "commands": [
+    {
+      "name": "issue",
+      "description": "Turn a chat message into a GitHub issue draft: reply to it with /issue",
+      "locales": {
+        "ja": "グループの報告を GitHub の issue にまとめます。メッセージに /issue と返信",
+        "zh": "把群里的反馈整理成 GitHub issue，回复那条消息发 /issue"
+      }
+    }
+  ],
+  "health": true
+}
