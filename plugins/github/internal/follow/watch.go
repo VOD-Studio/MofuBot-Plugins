@@ -117,6 +117,9 @@ func (f *Follow) look(ctx context.Context, repo string, list []issue.Draft) erro
 					return err
 				}
 				w.State = v.State
+				if v.State == "closed" && fixed(v) {
+					w.Closed = v.Closed // 带着修复的新版也告诉他
+				}
 			}
 		}
 		if w.Muted {
@@ -228,10 +231,14 @@ func (f *Follow) progress(ctx context.Context, repo string, v gh.Issue, w *watch
 			lines = append(lines, "重新打开了")
 			w.Closed, w.Shipped = time.Time{}, false
 		} else {
-			lines = append(lines, map[string]string{"not_planned": "已经关闭，暂时不处理", "duplicate": "已经关闭，和别的 issue 重复"}[v.Reason])
-			if lines[len(lines)-1] == "" {
-				lines[len(lines)-1] = "已经解决，发新版时再告诉你"
+			switch {
+			case fixed(v):
+				lines = append(lines, "已经解决，发新版时再告诉你")
 				w.Closed = v.Closed
+			case v.Reason == "duplicate":
+				lines = append(lines, "已经关闭，和别的 issue 重复")
+			default:
+				lines = append(lines, "已经关闭，暂时不处理")
 			}
 		}
 		w.State = v.State
@@ -239,6 +246,9 @@ func (f *Follow) progress(ctx context.Context, repo string, v gh.Issue, w *watch
 	w.Since = v.Updated
 	return lines, nil
 }
+
+// fixed 表示关闭是因为解决了。很早以前关闭的没有写原因，也算。
+func fixed(v gh.Issue) bool { return v.Reason != "not_planned" && v.Reason != "duplicate" }
 
 // self 是令牌的账号，取不到时为空。
 func (f *Follow) self(ctx context.Context) string {

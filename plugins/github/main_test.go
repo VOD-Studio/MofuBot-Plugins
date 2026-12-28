@@ -118,7 +118,11 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /repos/o/app/issues/{n}/comments", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		reply(w, h.talk[r.PathValue("n")])
+		list, page := h.talk[r.PathValue("n")], 1
+		if v := r.URL.Query().Get("page"); v != "" {
+			page, _ = strconv.Atoi(v)
+		}
+		reply(w, list[min(len(list), (page-1)*100):min(len(list), page*100)])
 	})
 	mux.HandleFunc("GET /repos/o/app/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) { reply(w, gh.User{Login: "mofu-bot"}) })
