@@ -1,0 +1,12 @@
+{
+  "1.1.0": {
+    "en": "Integrates with MofuBot character state, behavior decisions and voice cues: sleeping lowers unsolicited group chat, colds adjust energy and voice tone, and schedules stay continuous via stable persona IDs.",
+    "zh": "接入角色状态、行为决策与语音演绎协议：睡眠时自动降低群内主动插话，感冒与困倦联动精力与声音语气，使用稳定人设 ID 保持连续性并兼容旧版宿主。",
+    "ja": "キャラクター状態・行動判断・音声演出プロトコルに対応：睡眠中は自発的なグループ発言を控え、風邪や眠気が音声トーンと連動し、安定したペルソナ ID で連続性を保ちます。"
+  },
+  "1.0.0": {
+    "en": "Adds daily plans, sleep hours and occasional fictional colds to conversation context without commands.",
+    "zh": "为角色补充全天连续的日常安排、作息和偶尔的感冒过程，无需命令。",
+    "ja": "コマンド不要で、1日の予定、生活リズム、時々の風邪の経過を会話の背景に加えます。"
+  }
+}

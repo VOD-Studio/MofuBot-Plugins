@@ -1,0 +1,20 @@
+{
+  "commands": [
+    {
+      "name": "quiz",
+      "description": "Guess the title from this site's public posts: /quiz [topic]",
+      "locales": {
+        "ja": "サイトの公開記事からタイトル当てクイズ：/quiz [テーマ]",
+        "zh": "从本站公开内容出一道猜标题题，用法：/quiz [主题]"
+      }
+    },
+    {
+      "name": "answer",
+      "description": "Submit the full option number shown with the question",
+      "locales": {
+        "ja": "問題に書かれた番号をそのまま送って答える",
+        "zh": "提交题目里显示的完整选项编号"
+      }
+    }
+  ]
+}

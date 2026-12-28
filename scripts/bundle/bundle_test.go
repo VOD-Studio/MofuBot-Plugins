@@ -14,6 +14,41 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 )
 
+func TestCapabilitiesWithoutChatCommands(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("plugins/optional", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := plugin.Manifest{ID: "optional"}
+	check := func(c plugin.Capabilities) error {
+		t.Helper()
+		raw, err := formatCapabilities(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("plugins/optional/capabilities.json", raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return checkCapabilities(m, c)
+	}
+	if err := check(plugin.Capabilities{}); err == nil {
+		t.Error("接受了什么能力都没有的插件")
+	}
+	if err := check(plugin.Capabilities{Hooks: []string{"context"}}); err != nil {
+		t.Errorf("只补充聊天背景不需要命令：%v", err)
+	}
+	if err := check(plugin.Capabilities{Events: []string{"message.created"}}); err != nil {
+		t.Errorf("只订阅事件不需要命令：%v", err)
+	}
+	if err := check(plugin.Capabilities{Health: true}); err != nil {
+		t.Errorf("只提供诊断检查不需要命令：%v", err)
+	}
+	m.Pages = []plugin.PageInfo{{ID: "queue", Title: "Queue"}}
+	if err := check(plugin.Capabilities{}); err != nil {
+		t.Errorf("独立后台页面不需要命令：%v", err)
+	}
+}
+
 func TestCommandNamespace(t *testing.T) {
 	if err := checkCommands([]plugin.CommandInfo{{Name: "bili_updates", Aliases: []string{"updates2"}}}); err != nil {
 		t.Fatal(err)
@@ -82,10 +117,29 @@ func TestPlugins(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := checkCapabilities(m.ID, c); err != nil {
+			if err := checkCapabilities(m, c); err != nil {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+func TestPageCompatibility(t *testing.T) {
+	page := plugin.PageInfo{ID: "board", Title: "Schedule", Locales: map[string]string{"zh": "放送表", "ja": "放送予定"}}
+	m := plugin.Manifest{MinMofuBot: "0.2.16", Pages: []plugin.PageInfo{page}}
+	if err := checkPages(m); err != nil {
+		t.Fatal(err)
+	}
+	for _, minVersion := range []string{"", "0.2.9", "0.2.15", "bad"} {
+		m.MinMofuBot = minVersion
+		if err := checkPages(m); err == nil {
+			t.Errorf("带页面的插件不应推荐给 %q", minVersion)
+		}
+	}
+	m.MinMofuBot = "0.2.19"
+	m.Pages = append(m.Pages, page)
+	if err := checkPages(m); err == nil {
+		t.Error("同一地址不能指向两个页面")
 	}
 }
 

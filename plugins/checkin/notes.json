@@ -1,0 +1,8 @@
+{
+  "1.2.0": {
+    "en": "Moved to the official plugin catalog with unified English /checkin, /rank and /stamps commands.",
+    "zh": "迁入官方插件目录并统一使用英文 /checkin、/rank 与 /stamps 命令，保留原有签到存档格式。",
+    "ja": "公式プラグインカタログへ移行し、英語の /checkin・/rank・/stamps コマンドに統一しました。",
+    "min_mofubot": "0.2.16"
+  }
+}

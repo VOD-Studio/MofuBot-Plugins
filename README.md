@@ -35,9 +35,17 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 
 从 **2.0.0** 开始，官方扩展只注册英文命令，旧的中文命令别名已移除。表中列出了对应的新用法。仍可以用中文直接问莫芙「这周三播什么番？」或让它记下自己的观看进度。
 
-| 插件 | 在聊天里试试 | 能查到什么 |
+| 插件 | 在聊天里试试 | 能做什么 |
 | --- | --- | --- |
-| [追番助手](#追番助手) | `/bangumi wed`、`/watchlist`、`/bili 946974` | 原「今日番剧」，一次安装即可查看番剧放送表、管理我的追番和关注 B 站动态 |
+| [角色日常](plugins/rhythm) | 早上问「今天有什么打算？」，晚上问「后来怎么样了？」 | 让角色按当地作息、睡眠与感冒恢复阶段生活；在 MofuBot 0.2.27+ 联动群聊主动发言频率与动态语气。无需命令 |
+| [追番助手](#追番助手) | `/bangumi wed`、`/watchlist`、`/bili 946974` | 查看番剧放送表、管理我的追番、关注 B 站公开动态，并可在授权后定时主动推送新动态 |
+| [梗百科](plugins/meme) | 直接说「奇变偶不变」或 `/meme 四川芬达` | 直接接常见暗号、分聊天室记住管理员教的本群暗号、群聊旁听自然感知暗号，也可查梗百科解释 |
+| [每日签到](plugins/checkin) | `/checkin`、`/rank`、`/stamps` | 每日签到攒积分、查群内积分榜与月度签到日历，离线可用 |
+| [聊天室投票](plugins/poll) | `/poll`、`/vote`、`/endpoll` | 在聊天室里发起选项投票、计票并公布结果，离线可用 |
+| [群内抽奖](plugins/raffle) | `/raffle`、`/join`、`/pickwinner` | 发起群内抽奖活动、登记领号并随机抽出中奖者，离线可用 |
+| [猜标题问答](plugins/quiz) | `/quiz`、`/answer` | 从本站公开内容出题猜标题并抢答 |
+| [图文卡片](plugins/cards) | `/card 标题 \| 正文` | 把一段文字生成适合分享的卡片图片，离线可用 |
+| [站内内容发现](plugins/discover) | `/latest`、`/random`、`/discover` | 查看本站最近更新、随机挑一条或按主题查找公开内容 |
 | [天气](plugins/weather) | `/weather 杭州，浙江` | 当地实况估算、未来三天预报和穿衣建议。免费接口仅限非商业用途 |
 | [热榜](plugins/trending) | `/trending hn`、`/trending wiki` | [Hacker News](https://news.ycombinator.com/) 热门帖子或[中文维基百科](https://zh.wikipedia.org/) 浏览榜，各取前五条 |
 | [订阅](plugins/rss) | `/rss`、`/rss Go 博客` | 列出管理员设好的 RSS / Atom 来源，按名称读最近五篇，不主动推送 |
@@ -46,11 +54,13 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 | [摸鱼日历](plugins/slacking) | `/slacking` | 离下班、周末和假期还有多久。默认 18:00 下班，可以改，离线可用 |
 | [每日一言](plugins/hitokoto) | `/hitokoto` | 每天零点换一句。可在后台用竖线 `\|` 分隔自己的句子，离线可用 |
 
-想装签到、投票、抽奖或百宝箱？它们[随主程序镜像提供](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件)，在插件市场里直接安装就行。
+示例插件「百宝箱」（`toolbox`）仍[随主程序镜像提供](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件)；此前通过自带插件安装的签到、投票、抽奖、问答、抽签、发现和梗百科，在 MofuBot 0.2.31+ 中可以直接从官方目录无损升级并保留原有数据。
 
 ## 追番助手
 
 已经装过「今日番剧」的用户直接更新 [bangumi](plugins/bangumi)，不需要再装其他插件。个人记录按网站和说话人保存在本机，不修改 Bangumi 或 B 站账号。群内查询的结果所有成员都能看到。
+
+**后台放送表与健康检查**：追番助手 2.2.0 需要 MofuBot 0.2.16 或更新版本。启用后在侧栏「插件带来的页面 → 番剧放送表」（手机在「更多」）点「检测并更新周表」，即可切换星期；在 MofuBot 0.2.30+ 还会向后台诊断报告数据源健康状态。检测会访问 Bangumi 和 B 站排期，并用示例 UID `946974` 检查当前动态源（B 站或配置的 RSSHub）。页面显示上次检测的时间和结果，不读取个人追番、关注或未读记录。仅打开页面或切换星期不联网。
 
 | 想做什么 | 命令 |
 | --- | --- |
@@ -60,15 +70,19 @@ https://vod-studio.github.io/MofuBot-Plugins/index.json
 | 看个人列表 | `/watchlist`，可加 `watching`、`paused`、`finished`、`dropped` 和页码。每人最多保存 100 部 |
 | 只查在追番剧的放送日 | `/watch_calendar` 默认本周，也可以用 `/watch_calendar today`、`/watch_calendar fri` |
 | 管理状态 | `/watch_pause #400602` 暂停，`/watch_resume #400602` 继续，`/watch_finish #400602` 看完，`/watch_drop #400602` 弃番保留记录，`/watch_remove #400602` 删除记录 |
-| 看 UP 主的近期公开动态 | `/bili 946974`，按发布时间显示最近五条 |
-| 在插件内关注 UP 主 | `/bili_follow 946974`、`/bili_list`、`/bili_unfollow 946974`。每人最多关注 8 位，首次关注不把历史动态当作新增 |
-| 查看新增动态 | `/bili_updates` 查全部关注，或 `/bili_updates 946974` 查一位。每位每次最多显示 3 条并标为已读，重复查询可继续看。只检查来源近期可见的内容，间隔过长可能错过更新，不主动推送 |
+| 看 UP 主的近期公开动态 | `/bili` 看用法，`/bili 946974` 按发布时间显示最近五条 |
+| 在插件内关注 UP 主 | `/bili_follow 946974`、`/bili_list`、`/bili_unfollow 946974`。每人最多关注 8 位，首次关注不把历史动态当作新增；在 MofuBot 0.2.28+ 授予可选的定时与通知权限后，会自动订阅新动态推送 |
+| 查看新增动态 | `/bili_updates` 查全部关注，或 `/bili_updates 946974` 查一位。每位每次最多显示 3 条并标为已读，重复查询可继续看。未开启主动推送时可随时手动拉取 |
+
+Bangumi 无法访问时，`/bangumi` 会注明原因，改为直连 B 站的公开番剧和国创时间表。它只涵盖 B 站排期，不提供 Bangumi 条目 ID，也不用于匹配个人追番。若需恢复完整周表和搜索，请在运行 MofuBot 的机器或容器内检查 `https://api.bgm.tv/calendar` 能否访问，必要时为 MofuBot 设置 `HTTPS_PROXY` 并重启。
 
 搜索和追番会把关键词或条目 ID 发给 Bangumi；查看分集时还会发送已看集数作为偏移量。B 站动态只直连公开 HTTPS 接口，发送 UP 主 UID，不使用登录凭据。匿名访问可能被限流；管理员可选填受信任的公网 `rsshub_base_url`，改为向该实例请求 `/bilibili/user/dynamic/<UID>`。仅使用有权访问的公开数据源，不在地址里放密钥。两种动态来源均不走代理。
 
 ## 配置和数据来源
 
-- **天气**会把地点名称或编号发给 [Open-Meteo](https://open-meteo.com/en/terms)，地名数据来自 [GeoNames](https://www.geonames.org/)。汇率查询会发送币种。天气、汇率、番剧和热榜使用宿主的 `HTTPS_PROXY` 和 `NO_PROXY` 设置。
+**角色日常**默认用上海时区和普通作息，可切换早睡或夜猫子；感冒选 `auto` 偶尔发生，`off` 关闭，或填当地起始日期（如 `2026-12-01`）：第一天嗓子不舒服，第二天休息，第三天恢复，第四天照常。在 MofuBot 0.2.27+ 上通过状态协议在睡眠和感冒期间向宿主提供低活跃建议和语音演绎线索（不拦截私聊、明确 @ 或管理员操作）；在旧版宿主上自动退化为纯对话背景。按站点和人设 ID 惰性推算，不读取聊天历史，不联网，不需要独立页面。
+
+- **天气**会把地点名称或编号发给 [Open-Meteo](https://open-meteo.com/en/terms)，地名数据来自 [GeoNames](https://www.geonames.org/)。汇率查询会发送币种。天气、汇率、Bangumi 和热榜使用宿主的 `HTTPS_PROXY` 和 `NO_PROXY` 设置。B 站排期和动态源始终直连。
 - **日期**按北京时间计算，天气按查询地时间，维基榜按 UTC 统计。万年历和摸鱼日历使用 [lunar-go](https://github.com/6tail/lunar-go)，支持 1901–2099 年，中国大陆调休数据覆盖 2002–2027 年。
 - **订阅**默认有 Go 博客和 GitHub 更新日志。只直连管理员指定的公开 HTTPS 地址，不走代理，也不接受聊天里临时发来的网址。
 

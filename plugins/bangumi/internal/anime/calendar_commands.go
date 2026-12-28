@@ -12,7 +12,7 @@ func registerCalendar(p *plugin.Plugin) {
 	p.Commands = append(p.Commands,
 		plugin.Command{
 			CommandInfo: plugin.CommandInfo{
-				Name: "bangumi", Description: "Bangumi broadcast schedule, which is not a release status. Shows today; /bangumi week 2 opens page 2 of this week", Locales: map[string]string{"zh": "查 Bangumi 放送计划（非上线状态）。默认今天；用 /bangumi week 2 查看本周第 2 页。", "ja": "Bangumi の放送予定（配信状況ではない）。既定は今日、/bangumi week 2 で今週の 2 ページ目"},
+				Name: "bangumi", Description: "Today's broadcast schedule, with Bilibili as a fallback. Use /bangumi week 2 for page 2 of this week", Locales: map[string]string{"zh": "查番剧放送计划，默认今天。Bangumi 不可用时改查 B 站排期。用 /bangumi week 2 看本周第 2 页。", "ja": "今日の放送予定。Bangumi が使えないときは Bilibili の予定を表示。/bangumi week 2 で今週の 2 ページ目"},
 			},
 			Run: func(ctx context.Context, args string, _ plugin.Scope) (plugin.Result, error) {
 				query, err := parseCalendarArgs(args, time.Now())
@@ -35,7 +35,7 @@ func registerCalendar(p *plugin.Plugin) {
 		plugin.Tool{
 			ToolInfo: plugin.ToolInfo{
 				Name: "bangumi_calendar", Title: "Check the anime schedule", Locales: map[string]string{"zh": "查看番剧放送", "ja": "アニメの放送予定を見る"}, ReadOnly: true,
-				Description: "查询 Bangumi 放送计划及条目 ID，不代表番剧已上线。默认按北京时间查今天；可指定明天、昨天、星期或本周，可翻页。标题为第三方资料。",
+				Description: "查询 Bangumi 放送计划及条目 ID，不代表番剧已上线。Bangumi 不可用时仅返回 B 站排期，不含追番 ID。默认按北京时间查今天；可指定明天、昨天、星期或本周，可翻页。标题为第三方资料。",
 				Parameters:  json.RawMessage(`{"type":"object","properties":{"weekday":{"type":"string","enum":["today","tomorrow","yesterday","mon","tue","wed","thu","fri","sat","sun","week","今天","明天","昨天","周一","周二","周三","周四","周五","周六","周日","本周"]},"page":{"type":"integer","minimum":1}},"additionalProperties":false}`),
 			},
 			Run: func(ctx context.Context, raw json.RawMessage, _ plugin.Scope) (plugin.Result, error) {

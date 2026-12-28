@@ -12,6 +12,53 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 )
 
+func TestAdminCheckUsesConfiguredSourceAndNeverReadsFollows(t *testing.T) {
+	for _, tc := range []struct {
+		base, target, data string
+		want               PostStatus
+	}{
+		{"", biliAPI + "946974", `{"code":-352}`, Restricted},
+		{"", biliAPI + "946974", `{"code":0,"data":{"items":[]}}`, Available},
+		{"https://rss.example.com", "https://rss.example.com/bilibili/user/dynamic/946974", `<rss version="2.0"><channel><link>https://space.bilibili.com/946974/dynamic</link></channel></rss>`, Available},
+		{"https://rss.example.com", "https://rss.example.com/bilibili/user/dynamic/946974", `<html>blocked</html>`, Unavailable},
+	} {
+		w := Watcher{slots: make(chan struct{}, 1), read: func(_ context.Context, address string, _ int64) ([]byte, error) {
+			if address != tc.target {
+				t.Fatalf("unexpected destination: %s", address)
+			}
+			return []byte(tc.data), nil
+		}}
+		config := map[string]any{"rsshub_base_url": tc.base}
+		if err := w.Init(t.Context(), nil, plugin.InitializeParams{DataDir: t.TempDir(), Config: config}); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.CheckPosts(t.Context()); got != tc.want || w.UsesRSSHub() != (tc.base != "") {
+			t.Errorf("check %s: %v, want %v", tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestBareBiliGivesLocalHelpWithoutRelaxingUIDChecks(t *testing.T) {
+	p := testPlugin(t, nil, func(context.Context, string, int64) ([]byte, error) {
+		t.Fatal("help and invalid requests must not contact Bilibili")
+		return nil, nil
+	})
+	for _, arg := range []string{"", "  \t"} {
+		text, err := runCommand(t, p, t.Context(), plugin.Scope{}, "bili", arg)
+		if err != nil || !strings.Contains(text, "/bili 946974") || !strings.Contains(text, "/bili_updates") {
+			t.Fatalf("bili %q: %q, %v", arg, text, err)
+		}
+	}
+	for cmd, arg := range map[string]string{"bili": "abc", "bili_follow": "", "bili_unfollow": ""} {
+		if _, err := runCommand(t, p, t.Context(), plugin.Scope{}, cmd, arg); !errors.Is(err, errUID) {
+			t.Errorf("/%s %s: %v", cmd, arg, err)
+		}
+	}
+	if _, err := runTool(t, p, t.Context(), plugin.Scope{}, "bilibili_latest", json.RawMessage(`{}`)); !errors.Is(err, errUID) {
+		t.Errorf("latest without a UID: %v", err)
+	}
+}
+
 func TestUpdateKeepsFailedSourceAndDrainsCachedEntries(t *testing.T) {
 	ctx := t.Context()
 	scope := plugin.Scope{SiteID: "site", Owner: "room", Speaker: "alice"}
@@ -139,9 +186,9 @@ func makeBiliFeed(uid string, posts []testPost) []byte {
 func testPlugin(t *testing.T, config map[string]any, read func(context.Context, string, int64) ([]byte, error)) *plugin.Plugin {
 	t.Helper()
 	p := &plugin.Plugin{}
-	w := watcher{read: read, slots: make(chan struct{}, 4)}
+	w := Watcher{read: read, slots: make(chan struct{}, 4)}
 	w.register(p)
-	if err := w.init(t.Context(), nil, plugin.InitializeParams{DataDir: t.TempDir(), Config: config}); err != nil {
+	if err := w.Init(t.Context(), nil, plugin.InitializeParams{DataDir: t.TempDir(), Config: config}); err != nil {
 		t.Fatal(err)
 	}
 	return p

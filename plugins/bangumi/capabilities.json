@@ -7,7 +7,7 @@
         "ja": "アニメの放送予定を見る",
         "zh": "查看番剧放送"
       },
-      "description": "查询 Bangumi 放送计划及条目 ID，不代表番剧已上线。默认按北京时间查今天；可指定明天、昨天、星期或本周，可翻页。标题为第三方资料。",
+      "description": "查询 Bangumi 放送计划及条目 ID，不代表番剧已上线。Bangumi 不可用时仅返回 B 站排期，不含追番 ID。默认按北京时间查今天；可指定明天、昨天、星期或本周，可翻页。标题为第三方资料。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -193,7 +193,7 @@
         "ja": "投稿者をここでフォロー",
         "zh": "本地关注 UP 主"
       },
-      "description": "按数字 UID 建立插件内的个人关注和更新基线；不操作 B 站账号，也不主动推送。只在用户明确要求关注时使用。",
+      "description": "按数字 UID 建立插件内的个人关注和更新基线；不操作 B 站账号。若后台授予通知权限则可自动推送更新。只在用户明确要求关注时使用。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -273,10 +273,10 @@
   "commands": [
     {
       "name": "bangumi",
-      "description": "Bangumi broadcast schedule, which is not a release status. Shows today; /bangumi week 2 opens page 2 of this week",
+      "description": "Today's broadcast schedule, with Bilibili as a fallback. Use /bangumi week 2 for page 2 of this week",
       "locales": {
-        "ja": "Bangumi の放送予定（配信状況ではない）。既定は今日、/bangumi week 2 で今週の 2 ページ目",
-        "zh": "查 Bangumi 放送计划（非上线状态）。默认今天；用 /bangumi week 2 查看本周第 2 页。"
+        "ja": "今日の放送予定。Bangumi が使えないときは Bilibili の予定を表示。/bangumi week 2 で今週の 2 ページ目",
+        "zh": "查番剧放送计划，默认今天。Bangumi 不可用时改查 B 站排期。用 /bangumi week 2 看本周第 2 页。"
       }
     },
     {
@@ -369,10 +369,10 @@
     },
     {
       "name": "bili",
-      "description": "Latest public posts by a Bilibili creator: /bili UID",
+      "description": "Use /bili for examples or /bili 946974 for public posts",
       "locales": {
-        "ja": "Bilibili の投稿者の最新の公開投稿：/bili UID",
-        "zh": "/bili UID：查看该 UP 主的最新公开动态。"
+        "ja": "/bili で使い方を表示。/bili 946974 で投稿者の最新の公開投稿を表示",
+        "zh": "/bili 查看用法，/bili 946974 查看指定 UP 主的最新公开动态。"
       }
     },
     {
@@ -407,5 +407,6 @@
         "zh": "/bili_updates [UID]：手动查看全部或单个已关注 UP 主的新增动态。"
       }
     }
-  ]
+  ],
+  "health": true
 }

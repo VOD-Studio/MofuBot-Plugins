@@ -1,0 +1,7 @@
+{
+  "1.1.0": {
+    "en": "Moved to the official plugin catalog with unified English /quiz and /answer commands.",
+    "zh": "迁入官方插件目录并统一使用英文 /quiz 与 /answer 命令，保留原有答题存档格式。",
+    "ja": "公式プラグインカタログへ移行し、英語の /quiz・/answer コマンドに統一しました。"
+  }
+}

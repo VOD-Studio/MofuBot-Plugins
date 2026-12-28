@@ -10,6 +10,7 @@ import (
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/bangumi/internal/anime"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/bangumi/internal/bilibili"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/bangumi/internal/board"
 )
 
 func main() {
@@ -19,7 +20,8 @@ func main() {
 func newPlugin() *plugin.Plugin {
 	p := &plugin.Plugin{}
 	initAnime := anime.Register(p)
-	initBili := bilibili.Register(p)
+	posts := bilibili.Register(p)
+	board.Register(p, posts)
 	p.Init = func(ctx context.Context, host *plugin.Host, params plugin.InitializeParams) error {
 		if params.DataDir == "" {
 			return errors.New("缺少插件数据目录")
@@ -35,7 +37,7 @@ func newPlugin() *plugin.Plugin {
 			return err
 		}
 		params.DataDir = filepath.Join(root, "bilibili")
-		return initBili(ctx, host, params)
+		return posts.Init(ctx, host, params)
 	}
 	return p
 }

@@ -1,0 +1,106 @@
+{
+	"id": "meme",
+	"name": "Meme Wiki",
+	"version": "1.6.0",
+	"description": "Finish familiar call-and-response jokes, learn room catchphrases and explain Chinese slang on request.",
+	"locales": {
+		"zh": {
+			"name": "梗百科",
+			"description": "直接说「奇变偶不变」就能对暗号；问「四川芬达是什么梗」才讲意思。也能记住本群自己的接法。"
+		},
+		"ja": {
+			"name": "ミーム百科",
+			"description": "おなじみの掛け合いやルームごとの合言葉に応じ、中国語のミームや略語の意味も説明します。"
+		}
+	},
+	"icon": "search",
+	"author": "MofuBot",
+	"homepage": "https://cnmeme.wiki/",
+	"network": ["cnmeme.wiki"],
+	"protocol": 1,
+	"min_mofubot": "0.2.21",
+	"requires": ["storage/1"],
+	"permissions": [
+		{
+			"id": "storage",
+			"reason": "Keep the short call-and-response pairs explicitly taught by a site admin in each room.",
+			"locales": { "zh": "分群保存网站管理员明确教的暗号和下句。", "ja": "サイト管理者が教えた合言葉と返事をルーム別に保存します。" }
+		},
+		{
+			"id": "models",
+			"reason": "Explain words missing from the wiki when requested via /meme.",
+			"locales": { "zh": "用 /meme 查不到词条时请模型解释。", "ja": "/meme で見つからなかった言葉をモデルで説明します。" }
+		}
+	],
+	"command": ["./plugin"],
+	"config": [
+		{
+			"key": "quick",
+			"label": "Reply directly to catchphrases",
+			"type": "boolean",
+			"help": "When addressed with a whole cue, answer without a model. Site admins can teach a room with 记住暗号「上句」接「下句」.",
+			"locales": {
+				"zh": {
+					"label": "直接对暗号",
+					"help": "单独叫它接梗时，不等模型直接回下句。网站管理员可在群里说：记住暗号「上句」接「下句」。关闭后由模型接话。"
+				},
+				"ja": {
+					"label": "合言葉に直接返す",
+					"help": "合言葉だけならモデルを使わずに返事をします。サイト管理者はルームで 记住暗号「上句」接「下句」 と登録できます。"
+				}
+			},
+			"default": true
+		},
+		{
+			"key": "ahead",
+			"label": "Look memes up in advance",
+			"type": "boolean",
+			"help": "When someone asks what a meme means, look it up right away instead of waiting for the model to do so. The word is sent to cnmeme.wiki.",
+			"locales": {
+				"zh": {
+					"label": "有人问梗时先查好",
+					"help": "有人问“是什么梗”，或整句只问一个短词“是什么意思”时，不等它自己想起来去查。要查的词会发给 cnmeme.wiki。"
+				},
+				"ja": {
+					"label": "聞かれたら先に調べる",
+					"help": "ミームの意味を聞かれたら、モデルを待たずに先に調べます。調べる言葉は cnmeme.wiki に送られます。"
+				}
+			},
+			"default": true
+		},
+		{
+			"key": "fresh",
+			"label": "Know the newest memes",
+			"type": "boolean",
+			"help": "Fetches recently updated entries from cnmeme.wiki every 12 hours. Matching happens locally; chats are never sent.",
+			"locales": {
+				"zh": {
+					"label": "认得最近的新梗",
+					"help": "每 12 小时从 cnmeme.wiki 取一次最近更新的词条，聊天里有人用到时接得上。只在本地比对，不会发出聊天内容。"
+				},
+				"ja": {
+					"label": "新しいミームを覚える",
+					"help": "12 時間ごとに cnmeme.wiki から新しい項目を取ります。照合は手元で行い、会話は送りません。"
+				}
+			},
+			"default": true
+		},
+		{
+			"key": "skip",
+			"label": "Skip entries with these tags",
+			"type": "text",
+			"help": "Separate them with commas.",
+			"locales": {
+				"zh": {
+					"label": "不看这些标签的词条",
+					"help": "用逗号分隔。"
+				},
+				"ja": {
+					"label": "見ないタグ",
+					"help": "カンマで区切ります。"
+				}
+			},
+			"default": "政治，低俗，擦边"
+		}
+	]
+}

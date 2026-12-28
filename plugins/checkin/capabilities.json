@@ -1,0 +1,28 @@
+{
+  "commands": [
+    {
+      "name": "checkin",
+      "description": "Check in once a day for 1 point",
+      "locales": {
+        "ja": "毎日のチェックイン。1 日 1 ポイント",
+        "zh": "每日签到，每天积 1 分。"
+      }
+    },
+    {
+      "name": "rank",
+      "description": "Top 10 of this chat room; in private, your own points",
+      "locales": {
+        "ja": "このルームの上位 10 人。個別の会話では自分のポイントだけ",
+        "zh": "查看本群累计积分前 10 位，私聊只看自己的积分。"
+      }
+    },
+    {
+      "name": "stamps",
+      "description": "Your check-in calendar for a month, YYYY-MM or the current one",
+      "locales": {
+        "ja": "自分のチェックイン帳。YYYY-MM で月を選べる。省略すると今月",
+        "zh": "查看自己的月签到日历。可指定 YYYY-MM，默认本月。"
+      }
+    }
+  ]
+}

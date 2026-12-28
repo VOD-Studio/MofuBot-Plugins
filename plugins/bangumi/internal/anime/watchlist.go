@@ -118,7 +118,7 @@ func resolveShow(ctx context.Context, key string) (watchedShow, error) {
 		Kind int `json:"type"`
 		Eps  int `json:"eps"`
 	}
-	if err := fetchBangumiJSON(ctx, fmt.Sprintf("%s/v0/subjects/%d", bangumiAPI, id), &detail, errors.New("无法读取 Bangumi 条目，请检查 ID 或稍后再试")); err != nil {
+	if err := fetchJSON(ctx, fmt.Sprintf("%s/v0/subjects/%d", bangumiAPI, id), &detail, errors.New("无法读取 Bangumi 条目，请检查 ID 或稍后再试")); err != nil {
 		return watchedShow{}, err
 	}
 	if detail.ID != id || detail.Kind != 2 || detail.title() == "" {

@@ -1,0 +1,53 @@
+{
+  "tools": [
+    {
+      "name": "discover_public",
+      "title": "Find posts on this site",
+      "locales": {
+        "ja": "サイトの記事を探す",
+        "zh": "发现站内内容"
+      },
+      "description": "按主题查找当前网站的公开内容，返回标题、摘要和来源。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false
+      },
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "latest",
+      "description": "Recently updated public posts on this site",
+      "locales": {
+        "ja": "サイトで最近更新された公開記事",
+        "zh": "查看本站最近更新的公开内容"
+      }
+    },
+    {
+      "name": "random",
+      "description": "One random pick from the recently updated posts",
+      "locales": {
+        "ja": "最近更新された記事からランダムに一つ",
+        "zh": "从本站最近更新的公开内容中随机挑一条"
+      }
+    },
+    {
+      "name": "discover",
+      "description": "Find public posts by topic: /discover topic",
+      "locales": {
+        "ja": "テーマで公開記事を探す：/discover テーマ",
+        "zh": "按主题找本站的公开内容，用法：/discover 主题"
+      }
+    }
+  ]
+}

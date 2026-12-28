@@ -58,7 +58,7 @@ func searchAnime(ctx context.Context, keyword string) ([]subject, error) {
 		return nil, err
 	}
 	var response animeSearchResponse
-	if err := fetchBangumiJSON(ctx, address, &response, errSearchUnavailable); err != nil {
+	if err := fetchJSON(ctx, address, &response, errSearchUnavailable); err != nil {
 		return nil, err
 	}
 	return response.anime()

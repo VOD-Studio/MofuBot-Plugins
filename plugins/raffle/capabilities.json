@@ -1,0 +1,48 @@
+{
+  "tools": [
+    {
+      "name": "raffle_status",
+      "title": "Check the raffle",
+      "locales": {
+        "ja": "抽選を確認",
+        "zh": "查看群抽奖"
+      },
+      "description": "查看当前聊天室的抽奖人数和最近一次结果，不查看参加者名单。",
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "raffle",
+      "description": "Start a raffle: /raffle name. Without arguments, show the current one",
+      "locales": {
+        "ja": "抽選を始める：/raffle 名前。何も書かなければ今の抽選を表示",
+        "zh": "发起群抽奖：/raffle 名称；不带参数查看"
+      }
+    },
+    {
+      "name": "join",
+      "description": "Join the raffle and get a ticket number",
+      "locales": {
+        "ja": "抽選に参加して番号をもらう",
+        "zh": "加入当前群抽奖，领取一个票号"
+      }
+    },
+    {
+      "name": "pickwinner",
+      "description": "Draw one winner at random",
+      "locales": {
+        "ja": "参加者から当選者を一人選ぶ",
+        "zh": "从当前群抽奖的参与者中随机抽出一位中奖者"
+      }
+    },
+    {
+      "name": "cancelraffle",
+      "description": "Cancel the current raffle",
+      "locales": {
+        "ja": "今の抽選を取り消す",
+        "zh": "取消当前群抽奖"
+      }
+    }
+  ]
+}

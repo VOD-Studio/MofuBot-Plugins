@@ -1,19 +1,51 @@
 {
   "id": "bangumi",
   "name": "Anime Tracker",
-  "version": "2.0.1",
-  "description": "Anime broadcast schedules, your own watchlist and progress, and posts by Bilibili creators.",
+  "version": "2.2.0",
+  "min_mofubot": "0.2.16",
+  "description": "Anime broadcast schedules, your own watchlist and progress, and posts by Bilibili creators with optional push alerts.",
   "locales": {
     "zh": {
       "name": "追番助手",
-      "description": "查看番剧放送表，管理我的追番与观看进度，按需查看 B 站 UP 主的新动态。"
+      "description": "查看番剧放送表，管理我的追番与观看进度，支持 B 站 UP 主动态查询与可选的定时更新推送。"
     },
     "ja": {
       "name": "アニメトラッカー",
-      "description": "アニメの放送予定、自分の視聴リストと進み具合、Bilibili の投稿者の新しい投稿。"
+      "description": "アニメの放送予定、自分の視聴リストと進み具合、Bilibili 投稿者の最新情報と任意の更新通知に対応します。"
     }
   },
   "icon": "eye",
+  "permissions": [
+    {
+      "id": "schedule",
+      "optional": true,
+      "reason": "Periodically check public Bilibili posts for followed creators.",
+      "locales": {
+        "zh": "定时检查已关注 UP 主的公开新动态。",
+        "ja": "フォロー中の投稿者の新しい公開投稿を定期的に確認します。"
+      }
+    },
+    {
+      "id": "notify",
+      "optional": true,
+      "reason": "Send alerts when followed Bilibili creators publish new public posts.",
+      "locales": {
+        "zh": "当关注的 UP 主发布新公开动态时主动推送提醒。",
+        "ja": "フォロー中の投稿者が新しく投稿したときに通知します。"
+      }
+    }
+  ],
+  "pages": [
+    {
+      "id": "schedule",
+      "title": "Anime schedule",
+      "locales": {
+        "zh": "番剧放送表",
+        "ja": "アニメ放送予定"
+      },
+      "icon": "eye"
+    }
+  ],
   "author": "MofuBot",
   "network": [
     "api.bgm.tv",

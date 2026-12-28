@@ -32,7 +32,7 @@ var (
 	slots     = make(chan struct{}, 4)
 
 	calendarCache          atomic.Pointer[calendarSnapshot]
-	errCalendarUnavailable = errors.New("暂时无法获取 Bangumi 放送表，请稍后再试")
+	errCalendarUnavailable = errors.New("Bangumi 放送表暂不可用")
 	errCalendarArgs        = errors.New("用法：/bangumi [today|tomorrow|yesterday|mon|tue|wed|thu|fri|sat|sun|week] [page]，例如 /bangumi week 2")
 	errBangumiBusy         = errors.New("番剧查询繁忙，请稍后再试")
 )
@@ -70,18 +70,33 @@ func loadCalendar(ctx context.Context) ([]calendarDay, error) {
 	if snapshot := calendarCache.Load(); snapshot != nil && time.Now().Before(snapshot.expiresAt) {
 		return snapshot.days, nil
 	}
+	return refreshCalendar(ctx)
+}
+
+func refreshCalendar(ctx context.Context) ([]calendarDay, error) {
 	var days []calendarDay
-	if err := fetchBangumiJSON(ctx, calendarURL, &days, errCalendarUnavailable); err != nil {
+	if err := fetchSchedule(ctx, calendarURL, &days, errCalendarUnavailable); err != nil {
 		return nil, err
 	}
-	if days == nil {
-		return nil, errCalendarUnavailable
+	if len(days) == 0 {
+		return nil, fmt.Errorf("%w（未返回日历）", errCalendarUnavailable)
 	}
 	calendarCache.Store(&calendarSnapshot{days: days, expiresAt: time.Now().Add(calendarTTL)})
+	timelineCache.Store(nil)
 	return days, nil
 }
 
-func fetchBangumiJSON(ctx context.Context, address string, target any, unavailable error) error {
+func fetchSchedule(ctx context.Context, address string, target any, unavailable error) error {
+	request, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	err := fetchJSON(request, address, target, unavailable)
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w（请求超时）", unavailable)
+	}
+	return err
+}
+
+func fetchJSON(ctx context.Context, address string, target any, unavailable error) error {
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
@@ -92,7 +107,8 @@ func fetchBangumiJSON(ctx context.Context, address string, target any, unavailab
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return unavailable
+		// public.JSON only exposes sanitized errors, never URLs, credentials or response bodies.
+		return fmt.Errorf("%w（%v）", unavailable, err)
 	}
 	return nil
 }
@@ -167,6 +183,7 @@ type calendarQuery struct {
 	selection string
 	day       int // 0 means the whole week.
 	page      int
+	start     time.Time // Beijing midnight on the requested date, or Monday for a full week.
 }
 
 func newCalendarQuery(selection string, page int, now time.Time) (calendarQuery, error) {
@@ -174,18 +191,23 @@ func newCalendarQuery(selection string, page int, now time.Time) (calendarQuery,
 		return calendarQuery{}, errCalendarArgs
 	}
 	selection = normalizeDay(selection)
+	y, m, d := now.In(chinaTime).Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, chinaTime)
+	monday := today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
 	if selection == "本周" {
-		return calendarQuery{selection: selection, page: page}, nil
+		return calendarQuery{selection: selection, page: page, start: monday}, nil
 	}
 	day, _ := parseDay(selection, now)
 	if day == 0 {
 		return calendarQuery{}, errCalendarArgs
 	}
-	label, _ := relativeDay(selection)
+	label, offset := relativeDay(selection)
+	start := today.AddDate(0, 0, offset)
 	if label == "" {
 		label = "周" + dayNames[day]
+		start = monday.AddDate(0, 0, day-1)
 	}
-	return calendarQuery{selection: label, day: day, page: page}, nil
+	return calendarQuery{selection: label, day: day, page: page, start: start}, nil
 }
 
 func parseCalendarArgs(arg string, now time.Time) (calendarQuery, error) {
@@ -208,7 +230,16 @@ func parseCalendarArgs(arg string, now time.Time) (calendarQuery, error) {
 }
 
 func queryCalendar(ctx context.Context, query calendarQuery) (plugin.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return plugin.Result{}, err
+	}
+	if backup := timelineCache.Load(); backup != nil && time.Now().Before(backup.expiresAt) {
+		return backup.render(query)
+	}
 	calendar, err := loadCalendar(ctx)
+	if errors.Is(err, errCalendarUnavailable) {
+		return queryTimeline(ctx, query, err)
+	}
 	if err != nil {
 		return plugin.Result{}, err
 	}
@@ -254,11 +285,35 @@ func scheduledSubjects(calendar []calendarDay, day int) (entries []scheduledSubj
 	return entries, hasDay
 }
 
+func (q calendarQuery) pages(count int) (int, error) {
+	pages := max(1, (count+maxShows-1)/maxShows)
+	if q.page > pages {
+		return 0, fmt.Errorf("%s放送表没有第 %d 页（共 %d 页）", q.selection, q.page, pages)
+	}
+	return pages, nil
+}
+
+func (q calendarQuery) writeNavigation(reply *strings.Builder, pages int) {
+	arg := dayArgs[q.day]
+	switch q.selection {
+	case "明日":
+		arg = "tomorrow"
+	case "昨日":
+		arg = "yesterday"
+	}
+	if q.page > 1 {
+		fmt.Fprintf(reply, "\n上一页：/bangumi %s %d", arg, q.page-1)
+	}
+	if q.page < pages {
+		fmt.Fprintf(reply, "\n下一页：/bangumi %s %d", arg, q.page+1)
+	}
+}
+
 func renderCalendar(calendar []calendarDay, query calendarQuery) (plugin.Result, error) {
 	entries, hasDay := scheduledSubjects(calendar, query.day)
-	pages := max(1, (len(entries)+maxShows-1)/maxShows)
-	if query.page > pages {
-		return plugin.Result{}, fmt.Errorf("%s放送表没有第 %d 页（共 %d 页）", query.selection, query.page, pages)
+	pages, err := query.pages(len(entries))
+	if err != nil {
+		return plugin.Result{}, err
 	}
 
 	var reply strings.Builder
@@ -283,12 +338,7 @@ func renderCalendar(calendar []calendarDay, query calendarQuery) (plugin.Result,
 			}
 			writeSubject(&reply, entry.title, entry.id)
 		}
-		if query.page > 1 {
-			fmt.Fprintf(&reply, "\n上一页：/bangumi %s %d", dayArgs[query.day], query.page-1)
-		}
-		if query.page < pages {
-			fmt.Fprintf(&reply, "\n下一页：/bangumi %s %d", dayArgs[query.day], query.page+1)
-		}
+		query.writeNavigation(&reply, pages)
 		reply.WriteString(watchlistHint)
 	}
 	return plugin.Result{Text: reply.String()}, nil
