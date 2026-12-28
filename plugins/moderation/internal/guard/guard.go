@@ -261,11 +261,20 @@ func (g *Guard) suspect(ctx context.Context, group Group, m plugin.ChatMessage, 
 
 // punish 处理一条广告，返回消息是不是已经删掉。
 func (g *Guard) punish(ctx context.Context, set Settings, group Group, m plugin.ChatMessage, v rules.Verdict) bool {
+	// 消息里的身份来自留了一会儿的名单，查名单出错时也会当作普通人。动手前现查一次，查不到就不动手。
+	list, err := g.host.ChatPeople(ctx, plugin.ChatPeopleParams{Room: m.Room, ID: m.Sender.ID})
+	if err != nil {
+		warn("查不到对方是不是管理员，没有处罚", err)
+		return false
+	}
+	if len(list) > 0 && (list[0].Manage || list[0].Self) {
+		return false
+	}
 	now := g.now()
 	c := newCase(KindAd, group, m, now)
 	c.Hits = v.Hits
 	times := 0
-	err := people.Update(ctx, g.host, group.person(m.Sender.ID), func(p *Person) error {
+	err = people.Update(ctx, g.host, group.person(m.Sender.ID), func(p *Person) error {
 		times = p.strike(set, now)
 		return nil
 	})

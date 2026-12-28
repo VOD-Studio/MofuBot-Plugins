@@ -215,6 +215,19 @@ func TestWhoIsLeftAlone(t *testing.T) {
 	f.say(owner, ad, nil)
 	f.say(bot, ad, nil)
 	f.expect()
+	// 名单过时，消息里没说他是管理员。
+	f.say(plugin.ChatPerson{ID: helper.ID, Name: helper.Name}, ad, nil)
+	f.expect()
+	// 查不到时也不动手。
+	f.room.Fail = func(method string) error {
+		if method == plugin.MethodHostChatPeople {
+			return errors.New("连不上")
+		}
+		return nil
+	}
+	f.say(stranger, ad, nil)
+	f.expect()
+	f.room.Fail = nil
 	// 插件刚装上，聊天记录里早就有的人算老成员。
 	veteran := plugin.ChatPerson{ID: "telegram:60", Name: "老张"}
 	for i := range 25 {
@@ -226,14 +239,14 @@ func TestWhoIsLeftAlone(t *testing.T) {
 	half := plugin.ChatPerson{ID: "telegram:61"}
 	f.room.Put(plugin.ChatMessage{ID: "half", Sender: half, SentAt: f.at.Add(-10 * 24 * time.Hour).Unix()})
 	f.say(half, ad, nil)
-	f.expect("delete 4")
+	f.expect("delete 6")
 	// 放行的人。
 	id := f.cases()[0].Key
 	if _, err := f.g.Decide(t.Context(), id, Trust, "后台"); err != nil {
 		t.Fatal(err)
 	}
 	f.say(half, ad, nil)
-	f.expect("delete 4")
+	f.expect("delete 6")
 	// 不管的群。
 	set := Defaults()
 	set.Off, set.Enforce = true, true
@@ -241,7 +254,7 @@ func TestWhoIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.say(stranger, ad, nil)
-	f.expect("delete 4")
+	f.expect("delete 6")
 }
 
 func TestEditedAndAlbum(t *testing.T) {
