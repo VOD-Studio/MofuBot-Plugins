@@ -14,7 +14,7 @@ var (
 	snapshotTag    = regexp.MustCompile(`(?i)(?:^|/)v?\d+\.\d+\.\d+-[a-z0-9.-]+(?:\+[a-z0-9.-]+)?$`)
 	releaseComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
 	fixVerb        = regexp.MustCompile(`(?i)^(?:(?:this\s+)?(?:fix(?:es|ed)?|resolv(?:e|es|ed))\b|修[复復正](?:了)?|解[决決](?:了)?)[\s:：]*`)
-	fixRef         = regexp.MustCompile(`(?i)(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)([1-9]\d*)\b`)
+	fixRef         = regexp.MustCompile(`(?i)(?:(https://[^/\s]+)/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)([1-9]\d*)\b`)
 	uncertainFix   = regexp.MustCompile(`(?i)\b(?:not|no longer|never|revert\w*|unfix\w*|still|pending|partial(?:ly)?|planned|todo|will|might|should|won't|doesn't|attempt\w*|excluded)\b|尚未|还未|没有修|不修|未修|未解决|未完成|未包含|不包含|并未|待修|部分修|尝试|回滚|撤销|取り消|しない|していない|予定|[?？]`)
 )
 
@@ -61,9 +61,10 @@ func notesFix(body, repo, number string) bool {
 			}
 		}
 		ref := fixRef.FindStringSubmatchIndex(line)
-		if ref == nil || line[ref[6]:ref[7]] != number ||
-			ref[2] >= 0 && !strings.EqualFold(line[ref[2]:ref[3]], repo) ||
-			ref[4] >= 0 && !strings.EqualFold(line[ref[4]:ref[5]], repo) {
+		if ref == nil || line[ref[8]:ref[9]] != number ||
+			ref[2] >= 0 && !strings.EqualFold(line[ref[2]:ref[3]], "https://github.com") ||
+			ref[4] >= 0 && !strings.EqualFold(line[ref[4]:ref[5]], repo) ||
+			ref[6] >= 0 && !strings.EqualFold(line[ref[6]:ref[7]], repo) {
 			continue
 		}
 		if uncertainFix.MatchString(line) {

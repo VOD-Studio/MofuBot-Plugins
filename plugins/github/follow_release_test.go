@@ -23,6 +23,7 @@ func TestFollowWaitsForEvidenceOfAStableFix(t *testing.T) {
 		{Tag: "v2.0.3", Published: published, Body: "Fix #70\nFix other/app#7\nFix #13 (related to #7)"},
 		{Tag: "v2.0.4", Published: published, Body: "> Fix #7\n```\nFix #7\n```\n<!-- Fix #7 -->"},
 		{Tag: "v2.0.5", Published: published, Body: "Fix #7\nReverted the fix for #7 before release."},
+		{Tag: "v2.0.6", Published: published, Body: "Fix https://github.com.example.org/o/app/issues/7\nFix https://example.org/https://github.com/o/app/issues/7\nFix https://github.com/other/app/issues/7"},
 		{Tag: "early", Published: published, Body: "Fix #7", Prerelease: true},
 		{Tag: "draft", Published: published, Body: "Fix #7", Draft: true},
 		{Tag: "v2.1.0-rc.3", Published: published, Body: "Fix #7"},

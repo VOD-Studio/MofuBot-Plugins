@@ -1,4 +1,4 @@
-.PHONY: check audit test capabilities package preview catalog ci
+.PHONY: check audit test capabilities package preview smoke catalog ci
 
 check:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -6,6 +6,7 @@ check:
 	go mod verify
 	go vet ./...
 	shellcheck scripts/*.sh
+	bash scripts/test-release-plan.sh
 	go run actionlint.kjanat.dev/cmd/actionlint@v1.17.1
 
 audit:
@@ -25,7 +26,10 @@ preview:
 	go run ./scripts/bundle -new
 	bash scripts/release.sh --preview
 
+smoke: preview
+	bash scripts/host-smoke.sh
+
 catalog:
 	bash scripts/release.sh --catalog
 
-ci: check audit test preview
+ci: check audit test smoke

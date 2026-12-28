@@ -63,11 +63,12 @@ type Settings struct {
 
 // 可以通知的动态。
 const (
-	OnRelease = "release"
-	OnIssue   = "issue"
-	OnPull    = "pull"
-	OnFailure = "failure"
-	OnDigest  = "digest"
+	OnRelease    = "release"
+	OnPrerelease = "prerelease"
+	OnIssue      = "issue"
+	OnPull       = "pull"
+	OnFailure    = "failure"
+	OnDigest     = "digest"
 )
 
 // Notice 是把一个仓库的动态发到一个群或私聊。同一个地方和仓库只有一条。

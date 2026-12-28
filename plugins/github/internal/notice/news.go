@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,12 +70,14 @@ func (n *Notice) news(ctx context.Context, repo string, list []target, blocked m
 			}
 		}
 	}
-	if since, ok := earliest(list, issue.OnRelease); ok && !limited {
+	if since, ok := earliest(list, issue.OnRelease, issue.OnPrerelease); ok && !limited {
 		var err error
 		releases, err = n.Desk.GitHub.Releases(ctx, repo)
-		record(err, issue.OnRelease)
+		record(err, issue.OnRelease, issue.OnPrerelease)
 		if err == nil {
 			releases = slices.DeleteFunc(releases, func(r gh.Release) bool { return !r.Published.After(since) })
+			// GitHub 可能置顶旧版本。恢复推送时优先展示最近发布的版本。
+			slices.SortStableFunc(releases, func(a, b gh.Release) int { return b.Published.Compare(a.Published) })
 		} else {
 			releases = nil
 		}
@@ -161,34 +164,49 @@ func (n *Notice) receipts(ctx context.Context, repo string, list []gh.Issue) (ma
 	return rooms, nil
 }
 
+// 面向用户的发行说明不包括折叠的提交记录和校验清单。
+var releaseDetails = regexp.MustCompile(`(?is)<details\b[^>]*>.*?(?:</details>|\z)`)
+
+func releaseText(repo string, r gh.Release) string {
+	tag, link := r.ForChat(repo)
+	title := "正式版更新日志："
+	if r.Prerelease {
+		title = "测试版更新日志："
+	}
+	text := title + tag
+	// 为较长的升级说明保留第二条消息，完整原文始终可从发布页查阅。
+	if notes := issue.Plain(releaseDetails.ReplaceAllString(r.Body, ""), 2*messageLimit-500); notes != "" {
+		text += "\n\n" + notes
+	}
+	if link != "" {
+		text += "\n\n版本详情与下载：" + link
+	}
+	return text
+}
+
 func (t *target) news(releases []gh.Release, issues, pulls []gh.Issue, runs []gh.Run, origins map[int]plugin.RoomRef) []part {
 	var parts []part
 	add := func(kind, text string) {
 		parts = appendParts(parts, t.notice.Repo, kind, t.state.Seen[kind].Version, text)
 	}
-	if seen, ok := t.state.Seen[issue.OnRelease]; ok {
+	for _, kind := range []string{issue.OnRelease, issue.OnPrerelease} {
+		seen, ok := t.state.Seen[kind]
+		if !ok {
+			continue
+		}
 		count := 0
 		for _, r := range releases {
-			if !r.Published.After(seen.At) {
+			if r.Prerelease != (kind == issue.OnPrerelease) || !r.Published.After(seen.At) {
 				continue
 			}
-			t.advance(issue.OnRelease, r.Published)
+			t.advance(kind, r.Published)
 			count++
-			if count > 3 {
-				continue
+			if count <= 3 {
+				add(kind, releaseText(t.notice.Repo, r))
 			}
-			tag, link := r.ForChat(t.notice.Repo)
-			name := "发布了 " + tag
-			if r.Prerelease {
-				name += "（测试版）"
-			}
-			if notes := issue.Plain(r.Body, 500); notes != "" {
-				name += "\n" + notes
-			}
-			add(issue.OnRelease, name+"\n"+link)
 		}
 		if count > 3 {
-			add(issue.OnRelease, fmt.Sprintf("还有 %d 个版本：https://github.com/%s/releases", count-3, t.notice.Repo))
+			add(kind, fmt.Sprintf("还有 %d 个版本：https://github.com/%s/releases", count-3, t.notice.Repo))
 		}
 	}
 	if seen, ok := t.state.Seen[issue.OnIssue]; ok {

@@ -23,32 +23,67 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - &setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # setup-go 精确命中后不再回写。按任务使用不同的依赖输入，避免轻检查占用编译缓存。
+      - uses: &setup-go actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            Makefile
       - run: make check audit
 
+  test:
+    name: Race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: *setup-go
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+      - run: make test
+
   build:
-    name: Test and package
+    name: Package and install in MofuBot
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 12
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
+      plan: ${{ steps.release.outputs.plan }}
+      snapshot: ${{ steps.release.outputs.snapshot }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - *setup-go
-      - run: make test preview
+      - name: Check release scope and origin
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-plan.sh >> "$GITHUB_OUTPUT"
+      - uses: *setup-go
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            Makefile
+      - run: make preview smoke
       - name: Validate the complete catalog without writing releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: make catalog
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
-        if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
+        if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request' && (steps.release.outputs.plan == 'release' || steps.release.outputs.plan == 'refresh')
         with:
           name: packages-${{ github.run_attempt }}
           path: |
@@ -60,24 +95,48 @@ jobs:
 
   gate:
     name: CI OK
-    needs: [checks, build]
+    needs: [checks, test, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
     steps:
-      - name: Require both checks
+      - name: Require every check
         env:
           CHECKS: ${{ needs.checks.result }}
+          TEST: ${{ needs.test.result }}
           BUILD: ${{ needs.build.result }}
+          PLAN: ${{ needs.build.outputs.plan }}
         run: |
-          printf '检查与扫描：%s  \n测试与打包：%s\n' "$CHECKS" "$BUILD" >> "$GITHUB_STEP_SUMMARY"
-          [[ $CHECKS == success && $BUILD == success ]]
+          printf '检查与扫描：%s  \n竞态测试：%s  \n打包与安装：%s  \n发布计划：%s\n' "$CHECKS" "$TEST" "$BUILD" "$PLAN" >> "$GITHUB_STEP_SUMMARY"
+          [[ $CHECKS == success && $TEST == success && $BUILD == success && -n $PLAN ]]
+
+  propose:
+    name: Update the release PR
+    needs: [build, gate]
+    if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request' && needs.build.outputs.plan == 'pending'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: plugin-release-pr
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash scripts/release-pr.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   publish:
     name: Verify and publish plugin releases
     needs: [build, gate]
-    if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
+    if: github.repository == 'VOD-Studio/MofuBot-Plugins' && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request' && (needs.build.outputs.plan == 'release' || needs.build.outputs.plan == 'refresh')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -106,7 +165,11 @@ jobs:
           path: dist
           digest-mismatch: error
       - name: Recheck packages before signing
-        run: bash scripts/release.sh --preview
+        env:
+          PLAN: ${{ needs.build.outputs.plan }}
+        run: |
+          if [[ $PLAN == refresh ]]; then test ! -s dist/SHA256SUMS; fi
+          bash scripts/release.sh --preview
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         if: hashFiles('dist/*.zip') != ''
         with:
@@ -129,7 +192,7 @@ jobs:
 
   deploy:
     name: Deploy the current catalog
-    needs: publish
+    needs: [build, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -148,12 +211,13 @@ jobs:
         id: current
         env:
           GH_TOKEN: ${{ github.token }}
+          SNAPSHOT: ${{ needs.build.outputs.snapshot }}
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [[ $head == "$GITHUB_SHA" ]]; then
+          current=$(gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha)
+          if [[ $current == "$SNAPSHOT" ]]; then
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           else
-            echo '主分支已更新，保留已发布的版本，不回退市场目录。' >> "$GITHUB_STEP_SUMMARY"
+            echo '主线已批准下一批，保留已发布的版本，不回退市场目录。' >> "$GITHUB_STEP_SUMMARY"
           fi
       - id: pages
         if: steps.current.outputs.ready == 'true'
