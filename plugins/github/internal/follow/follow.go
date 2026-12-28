@@ -33,6 +33,7 @@ type Follow struct {
 
 	host *plugin.Host
 	work sync.WaitGroup
+	poll sync.Mutex
 	mu   sync.Mutex
 	me   string
 	// arranged 表示已经登记过定时任务。

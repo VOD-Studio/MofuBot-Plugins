@@ -232,6 +232,17 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 			out = append(out, m)
 		}
 		return out, nil
+	case plugin.MethodHostChatPeople:
+		var in plugin.ChatPeopleParams
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, err
+		}
+		for _, m := range g.messages {
+			if m.Room == in.Room && m.Sender.ID == in.ID {
+				return []plugin.ChatPerson{m.Sender}, nil
+			}
+		}
+		return []plugin.ChatPerson{}, nil
 	case plugin.MethodHostChatMedia:
 		var in plugin.ChatMediaParams
 		if err := json.Unmarshal(raw, &in); err != nil {

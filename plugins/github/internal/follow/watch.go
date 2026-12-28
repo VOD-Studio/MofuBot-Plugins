@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,10 +26,12 @@ const (
 type watch struct {
 	State string    `json:"state"`
 	Since time.Time `json:"since"`
-	// Closed 是解决的时间，Shipped 表示已经说过哪个版本带着它。
+	// Closed 是解决的时间。旧记录可能把未知原因的关闭当成解决；没有 Reason 不据此找修复版。
 	Closed  time.Time `json:"closed,omitzero"`
+	Reason  string    `json:"reason,omitempty"`
 	Shipped bool      `json:"shipped,omitempty"`
 	Muted   bool      `json:"muted,omitempty"`
+	Pending *delivery `json:"pending,omitempty"`
 }
 
 var watches = plugin.Collection[watch]{Name: "watches", Scope: plugin.PerPlugin}
@@ -50,6 +50,10 @@ func (f *Follow) Arrange(ctx context.Context) error {
 
 // Check 看一遍提交过的 issue 有没有进展，告诉反馈的人。
 func (f *Follow) Check(ctx context.Context) error {
+	if !f.poll.TryLock() {
+		return nil
+	}
+	defer f.poll.Unlock()
 	if err := f.sweep(ctx); err != nil {
 		return err
 	}
@@ -63,7 +67,7 @@ func (f *Follow) Check(ctx context.Context) error {
 	}
 	repos := map[string][]issue.Draft{}
 	for _, d := range all {
-		if d.State == issue.Posted && d.Number > 0 && f.Desk.Now().Sub(d.Updated) < watchFor {
+		if watching(set, d) && f.Desk.Now().Sub(d.Updated) < watchFor {
 			repos[d.Repo] = append(repos[d.Repo], d)
 		}
 	}
@@ -100,45 +104,94 @@ func (f *Follow) sweep(ctx context.Context) error {
 	}
 }
 
+func watching(set issue.Settings, d issue.Draft) bool {
+	return !set.Silent && d.State == issue.Posted && d.Number > 0 && reporter(d) != "" &&
+		slices.Contains(set.Repos, d.Repo) && shared(set, view{Room: d.Room, Repo: d.Repo})
+}
+
+func reporter(d issue.Draft) string {
+	if d.Reporter < 0 || d.Reporter >= len(d.People) {
+		return ""
+	}
+	return d.People[d.Reporter].ID
+}
+
 func (f *Follow) look(ctx context.Context, repo string, list []issue.Draft) error {
-	marks := map[string]watch{}
+	var errs []error
+	type checkpoint struct {
+		watch
+		stored bool
+	}
+	marks := map[string]checkpoint{}
 	since := f.Desk.Now()
-	waiting := false
 	for _, d := range list {
+		set, err := f.Desk.Settings(ctx)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if !watching(set, d) {
+			continue
+		}
 		w, ok, err := watches.Get(ctx, f.host, d.ID)
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			continue
+		}
+		if w.Muted {
+			continue
+		}
+		if w.Pending != nil {
+			// 先投上一批，失败只暂停这一份；已经送达的其他反馈不跟着重试。
+			if err := f.deliver(ctx, d, &w); err != nil {
+				errs = append(errs, err)
+				continue
+			}
 		}
 		if !ok {
 			w = watch{State: "open", Since: d.Updated}
 			if d.Target > 0 { // 补充到已有的，它可能早就关闭了
 				v, err := f.Desk.GitHub.Get(ctx, repo, d.Number)
 				if err != nil {
-					return err
+					errs = append(errs, err)
+					continue
 				}
-				w.State = v.State
-				if v.State == "closed" && fixed(v) {
-					w.Closed = v.Closed // 带着修复的新版也告诉他
-				}
+				w.status(v)
 			}
 		}
-		if w.Muted {
-			continue
-		}
-		marks[d.ID] = w
+		marks[d.ID] = checkpoint{w, ok}
 		if w.Since.Before(since) {
 			since = w.Since
 		}
-		waiting = waiting || f.awaits(w)
 	}
 	if len(marks) == 0 {
-		return nil
+		return errors.Join(errs...)
+	}
+	stillWatching := func() (bool, error) {
+		set, err := f.Desk.Settings(ctx)
+		return err == nil && slices.ContainsFunc(list, func(d issue.Draft) bool {
+			_, ok := marks[d.ID]
+			return ok && watching(set, d)
+		}), err
+	}
+	if active, err := stillWatching(); err != nil {
+		return errors.Join(append(errs, err)...)
+	} else if !active {
+		return errors.Join(errs...)
+	}
+	public, err := f.Desk.GitHub.Public(ctx, repo)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	if active, err := stillWatching(); err != nil {
+		return errors.Join(append(errs, err)...)
+	} else if !active {
+		return errors.Join(errs...)
 	}
 	// 到 upto 为止的变化都看过了。这次没有看完时，下次从那里接着看。
 	upto := f.Desk.Now().Add(-every)
 	changed, more, err := f.Desk.GitHub.Changed(ctx, repo, since)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	if more {
 		upto = changed[len(changed)-1].Updated.Add(-time.Second)
@@ -147,60 +200,73 @@ func (f *Follow) look(ctx context.Context, repo string, list []issue.Draft) erro
 	for _, v := range changed {
 		now[v.Number] = v
 	}
-	news := map[string][]string{}
+	var releases []gh.Release
+	var lookedForReleases bool
 	for _, d := range list {
-		w, ok := marks[d.ID]
-		v, moved := now[d.Number]
+		mark, ok := marks[d.ID]
 		if !ok {
 			continue
 		}
-		if !moved || !v.Updated.After(w.Since) {
-			// 一直没有动静的也往前挪，不然每次都要从很久以前看起。
-			if gap := upto.Sub(w.Since); gap > 24*time.Hour || more && gap > 0 {
-				w.Since = upto
-				marks[d.ID] = w
-			}
+		set, err := f.Desk.Settings(ctx)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		lines, err := f.progress(ctx, repo, v, &w)
-		if err != nil {
-			return err
+		if !watching(set, d) {
+			continue
 		}
-		marks[d.ID], news[d.ID] = w, lines
-		waiting = waiting || f.awaits(w)
-	}
-	if waiting {
-		releases, err := f.Desk.GitHub.Releases(ctx, repo)
-		if err != nil {
-			return err
+		w := mark.watch
+		var lines []string
+		if v, moved := now[d.Number]; moved && v.Updated.After(w.Since) {
+			lines, err = f.progress(ctx, repo, v, &w)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		} else if gap := upto.Sub(w.Since); gap > 24*time.Hour || more && gap > 0 {
+			// 一直没有动静的也往前挪，不然每次都要从很久以前看起。
+			w.Since = upto
 		}
-		for _, d := range list {
-			if w, ok := marks[d.ID]; ok && f.awaits(w) {
-				if text := shipped(releases, d.Number, w.Closed); text != "" {
-					w.Shipped = true
-					marks[d.ID], news[d.ID] = w, append(news[d.ID], text)
+		// 没看完仓库的变动时，先不按可能已经过时的关闭状态查发版。
+		if !more && f.awaits(w) {
+			if !lookedForReleases {
+				if active, err := stillWatching(); err != nil {
+					errs = append(errs, err)
+				} else if active {
+					lookedForReleases = true
+					releases, err = f.Desk.GitHub.Releases(ctx, repo)
+					if err != nil {
+						errs = append(errs, err)
+					}
 				}
 			}
+			if text := shipped(releases, repo, d.Number, w.Closed, f.Desk.Now()); text != "" {
+				w.Shipped = true
+				lines = append(lines, text)
+			}
 		}
-	}
-	for _, d := range list {
-		w, ok := marks[d.ID]
-		if !ok {
+		if len(lines) > 0 {
+			w.Pending = &delivery{Person: reporter(d), Private: !public || d.Private, Lines: lines}
+		}
+		if mark.stored && mark.watch == w {
 			continue
 		}
-		// 先记下再发，宁可漏一条，不要重复打扰。
-		if err := watches.Put(ctx, f.host, d.ID, w); err != nil {
-			return err
+		if err := f.saveWatch(ctx, d.ID, &w); err != nil {
+			errs = append(errs, err)
+			continue
 		}
-		if len(news[d.ID]) > 0 {
-			f.tell(ctx, d, news[d.ID])
+		if w.Pending != nil {
+			if err := f.deliver(ctx, d, &w); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (f *Follow) awaits(w watch) bool {
-	return !w.Shipped && !w.Closed.IsZero() && f.Desk.Now().Sub(w.Closed) < releaseFor
+	return !w.Shipped && w.State == "closed" && w.Reason == "completed" && !w.Closed.IsZero() &&
+		f.Desk.Now().Sub(w.Closed) < releaseFor
 }
 
 // progress 写出一个 issue 从上次以后的变化。
@@ -226,29 +292,43 @@ func (f *Follow) progress(ctx context.Context, repo string, v gh.Issue, w *watch
 			lines = append(lines, fmt.Sprintf("还有 %d 条回复，请到 GitHub 上看", n-3))
 		}
 	}
-	if v.State != w.State {
-		if v.State == "open" {
+	if w.status(v) {
+		switch {
+		case v.State == "open":
 			lines = append(lines, "重新打开了")
-			w.Closed, w.Shipped = time.Time{}, false
-		} else {
-			switch {
-			case fixed(v):
-				lines = append(lines, "已经解决，发新版时再告诉你")
-				w.Closed = v.Closed
-			case v.Reason == "duplicate":
+		case v.State == "closed":
+			switch v.Reason {
+			case "completed":
+				if w.Closed.IsZero() {
+					lines = append(lines, "已标记为解决")
+				} else {
+					lines = append(lines, "已经解决，有明确的修复版本时再告诉你")
+				}
+			case "duplicate":
 				lines = append(lines, "已经关闭，和别的 issue 重复")
-			default:
+			case "not_planned":
 				lines = append(lines, "已经关闭，暂时不处理")
+			default:
+				lines = append(lines, "已经关闭，GitHub 未说明是否已解决")
 			}
 		}
-		w.State = v.State
 	}
 	w.Since = v.Updated
 	return lines, nil
 }
 
-// fixed 表示关闭是因为解决了。很早以前关闭的没有写原因，也算。
-func fixed(v gh.Issue) bool { return v.Reason != "not_planned" && v.Reason != "duplicate" }
+// status 只在明确标为解决时记录修复时间。重新打开或再次解决时重新等新版。
+func (w *watch) status(v gh.Issue) bool {
+	var closed time.Time
+	if v.State == "closed" && v.Reason == "completed" {
+		closed = v.Closed
+	}
+	if w.State == v.State && w.Reason == v.Reason && w.Closed.Equal(closed) {
+		return false
+	}
+	w.State, w.Reason, w.Closed, w.Shipped = v.State, v.Reason, closed, false
+	return true
+}
 
 // self 是令牌的账号，取不到时为空。
 func (f *Follow) self(ctx context.Context) string {
@@ -264,58 +344,4 @@ func (f *Follow) self(ctx context.Context) string {
 		}
 	}
 	return me
-}
-
-// shipped 找出关闭以后的第一个版本。更新说明里写了编号时才能肯定带着修复。
-func shipped(list []gh.Release, number int, closed time.Time) string {
-	mention := regexp.MustCompile(`#` + strconv.Itoa(number) + `\b`)
-	var first *gh.Release
-	for i := range list {
-		r := &list[i]
-		if !r.Published.After(closed) {
-			continue
-		}
-		if mention.MatchString(r.Body) {
-			return fmt.Sprintf("%s 发布了，带着这个问题的修复：%s", r.Tag, r.URL)
-		}
-		if first == nil || r.Published.Before(first.Published) {
-			first = r
-		}
-	}
-	if first == nil {
-		return ""
-	}
-	return fmt.Sprintf("%s 发布了，应该带着这个问题的修复，可以更新试试：%s", first.Tag, first.URL)
-}
-
-// tell 私聊告诉反馈的人，他没有找过机器人时在群里 @ 他。
-func (f *Follow) tell(ctx context.Context, d issue.Draft, lines []string) {
-	if len(d.People) <= d.Reporter {
-		return
-	}
-	who := d.People[d.Reporter]
-	text := fmt.Sprintf("你反馈的 #%d「%s」有进展：\n\n%s\n\nhttps://github.com/%s/issues/%d", d.Number, issue.Clip(d.Title, 80), strings.Join(lines, "\n\n"), d.Repo, d.Number)
-	p := plugin.ChatSendParams{Room: d.Room, Person: who.ID, Text: text, Buttons: [][]plugin.ChatButton{{{Text: "不再提醒", Data: "mute:" + d.ID}}}}
-	_, err := f.host.ChatSend(ctx, p)
-	if errors.Is(err, plugin.ErrRefused) || errors.Is(err, plugin.ErrUnsupported) {
-		p.Person, p.ReplyTo = "", d.Seed
-		p.Text = "<@" + who.ID + "> " + text
-		p.Mentions = []plugin.ChatPerson{{ID: who.ID, Name: who.Name, Username: who.Username}}
-		_, err = f.host.ChatSend(ctx, p)
-	}
-	if err != nil {
-		slog.Warn("没有告诉反馈的人", "issue", d.Number, "error", err)
-	}
-}
-
-func (f *Follow) mute(ctx context.Context, id string, who plugin.ChatPerson) (plugin.PressResult, error) {
-	d, err := f.Desk.Get(ctx, id)
-	if err != nil {
-		return plugin.PressResult{Toast: "这条提醒已经失效了"}, nil
-	}
-	if len(d.People) <= d.Reporter || d.People[d.Reporter].ID != who.ID {
-		return plugin.PressResult{Toast: "只有反馈的人可以关掉"}, nil
-	}
-	err = watches.Update(ctx, f.host, id, func(w *watch) error { w.Muted = true; return nil })
-	return plugin.PressResult{Toast: "好，这个 issue 不再提醒你"}, err
 }

@@ -87,7 +87,7 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 - Possible vulnerabilities are held back, with a link to the repository's private reporting page.
 - Nothing is posted until an admin confirms. If the connection drops, trying again checks GitHub first, so it isn't posted twice.
 
-**Follow-up**: with the scheduled tasks permission, posted issues are checked every 10 minutes. The person who reported it gets a private message when a maintainer replies, when it is closed or reopened, and when a release follows the fix. If the bot can't message them, they are mentioned in the chat. They can turn this off, and it ends 180 days after posting.
+**Follow-up**: with the scheduled tasks permission, posted issues are checked every 10 minutes. The reporter is notified about maintainer replies, closures and reopenings. A fix notice requires an issue closed as completed and a later stable release whose notes explicitly say it fixes that issue. Notifications stop when the reporter opts out, leaves the chat, the repository is unlinked, or 180 days have passed.
 
 **What is sent**: masked text and up to four pictures go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media and messages are deleted once posted or dropped, and drafts left alone are deleted after 30 days.
 
