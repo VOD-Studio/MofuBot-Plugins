@@ -80,6 +80,9 @@ func (n *Notice) Check(ctx context.Context) error {
 			repos[v.Repo] = append(repos[v.Repo], v)
 		}
 	}
+	if err := n.forget(ctx, repos); err != nil {
+		return err
+	}
 	var errs []error
 	for repo, list := range repos {
 		err := n.news(ctx, repo, list)
@@ -94,6 +97,48 @@ func (n *Notice) Check(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// forget 去掉已经没有地方要的记录。以后再加上时从那时算起，不补发中间的。
+func (n *Notice) forget(ctx context.Context, repos map[string][]issue.Notice) error {
+	for after := ""; ; {
+		list, next, err := marks.List(ctx, n.host, "", after)
+		if err != nil {
+			return err
+		}
+		for _, e := range list {
+			if len(repos[e.Key]) == 0 {
+				if err := marks.Delete(ctx, n.host, e.Key); err != nil {
+					return err
+				}
+			}
+		}
+		if after = next; after == "" {
+			break
+		}
+	}
+	keep := map[string]bool{}
+	for _, list := range repos {
+		for _, v := range list {
+			keep[noticeKey(v)] = v.Digest >= 0
+		}
+	}
+	for after := ""; ; {
+		list, next, err := digests.List(ctx, n.host, "", after)
+		if err != nil {
+			return err
+		}
+		for _, e := range list {
+			if !keep[e.Key] {
+				if err := digests.Delete(ctx, n.host, e.Key); err != nil {
+					return err
+				}
+			}
+		}
+		if after = next; after == "" {
+			return nil
+		}
+	}
 }
 
 // wants 表示有没有哪个地方要这一类。
@@ -113,14 +158,11 @@ func (n *Notice) news(ctx context.Context, repo string, list []issue.Notice) err
 	next := m
 	var issues, pulls []gh.Issue
 	if wants(list, issue.OnIssue) || wants(list, issue.OnPull) {
-		all, err := n.Desk.GitHub.Newest(ctx, repo)
+		all, err := n.Desk.GitHub.Newest(ctx, repo, m.Issue)
 		if err != nil {
 			return err
 		}
 		for _, v := range all {
-			if !v.Created.After(m.Issue) {
-				continue
-			}
 			next.Issue = later(next.Issue, v.Created)
 			if v.Pull != nil {
 				pulls = append(pulls, v)
