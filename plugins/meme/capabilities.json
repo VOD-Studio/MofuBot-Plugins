@@ -1,0 +1,49 @@
+{
+  "tools": [
+    {
+      "name": "lookup",
+      "title": "Look up a meme",
+      "locales": {
+        "ja": "ミームを調べる",
+        "zh": "查梗"
+      },
+      "description": "在梗 Wiki 查一个梗、黑话、缩写或流行语的意思、出处和用法。遇到不认识、不确定的说法，或有人问出处时查；已经知道的直接接话。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "word": {
+            "type": "string",
+            "description": "只写那个词，不要带“是什么梗”"
+          }
+        },
+        "required": [
+          "word"
+        ]
+      },
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "meme",
+      "description": "Look up a Chinese internet meme by name",
+      "locales": {
+        "ja": "ネットミームを名前で調べる",
+        "zh": "查一个梗，后面写名字"
+      }
+    },
+    {
+      "name": "newmemes",
+      "description": "Recently updated memes",
+      "locales": {
+        "ja": "最近更新されたミーム",
+        "zh": "看看最近更新的梗"
+      }
+    }
+  ],
+  "hooks": [
+    "before",
+    "context",
+    "decide"
+  ]
+}

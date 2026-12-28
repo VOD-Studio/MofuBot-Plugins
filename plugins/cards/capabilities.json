@@ -1,0 +1,40 @@
+{
+  "tools": [
+    {
+      "name": "make_card",
+      "title": "Make a picture card",
+      "locales": {
+        "ja": "画像カードを作る",
+        "zh": "制作图片卡片"
+      },
+      "description": "仅在对方想把一段文字排成图片时使用。原样保留正文，不能画图。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 24
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 240
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "card",
+      "description": "Turn a short text into a picture; write it as title | text if you like",
+      "locales": {
+        "ja": "短い文章を画像にする。「タイトル | 本文」とも書ける",
+        "zh": "把一段话做成图片，可写成 标题 | 正文"
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "poll",
+  "name": "Group Poll",
+  "version": "1.1.0",
+  "description": "Start a poll in a chat room, one vote per person, and see the progress and the last result.",
+  "locales": {
+    "zh": {
+      "name": "群投票",
+      "description": "在聊天室里发起投票，每人一票，查看进度和最近结果。"
+    },
+    "ja": {
+      "name": "グループ投票",
+      "description": "チャットルームで投票を始めます。一人一票で、途中経過と前回の結果を見られます。"
+    }
+  },
+  "icon": "bubbles",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ]
+}

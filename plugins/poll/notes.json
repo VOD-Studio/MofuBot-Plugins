@@ -1,0 +1,7 @@
+{
+  "1.1.0": {
+    "en": "Moved to the official plugin catalog with unified English /poll, /vote, /endpoll and /cancelpoll commands.",
+    "zh": "迁入官方插件目录并统一使用英文 /poll、/vote、/endpoll 与 /cancelpoll 命令，保留原有投票存档格式。",
+    "ja": "公式プラグインカタログへ移行し、英語の /poll・/vote・/endpoll・/cancelpoll コマンドに統一しました。"
+  }
+}

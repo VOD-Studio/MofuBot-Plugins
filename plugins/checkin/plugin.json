@@ -1,0 +1,54 @@
+{
+  "id": "checkin",
+  "name": "Daily Check-in",
+  "version": "1.2.0",
+  "description": "Check in every day for points, see your streak and calendar, and the leaderboard of a chat room.",
+  "locales": {
+    "zh": {
+      "name": "每日签到",
+      "description": "每日签到领积分、查看连续天数和月日历，也能在群里查积分榜。"
+    },
+    "ja": {
+      "name": "毎日チェックイン",
+      "description": "毎日のチェックインでポイントを貯めて、連続日数やカレンダー、ルームの順位を見られます。"
+    }
+  },
+  "icon": "diary",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ],
+  "config": [
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "type": "text",
+      "help": "Check-in days change at midnight in this time zone. Use an IANA name such as Asia/Shanghai. Changing it does not move earlier records.",
+      "locales": {
+        "zh": {
+          "label": "签到时区",
+          "help": "按此时区的午夜切换签到日期。填写 IANA 时区名称，例如 Asia/Shanghai。更改时区不会移动已有签到记录。"
+        },
+        "ja": {
+          "label": "タイムゾーン",
+          "help": "このタイムゾーンの 0 時に日付が変わります。Asia/Shanghai のような IANA の名前を書きます。変えても前の記録は動きません。"
+        }
+      },
+      "default": "Asia/Shanghai"
+    }
+  ],
+  "pages": [
+    {
+      "id": "board",
+      "title": "Check-ins",
+      "locales": {
+        "zh": "签到簿",
+        "ja": "スタンプ帳"
+      },
+      "icon": "diary"
+    }
+  ],
+  "min_mofubot": "0.2.16"
+}

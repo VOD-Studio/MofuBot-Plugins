@@ -1,0 +1,23 @@
+{
+  "id": "quiz",
+  "name": "Quiz",
+  "version": "1.1.0",
+  "description": "Guess the title from a public excerpt on this site, then see your score and the source.",
+  "locales": {
+    "zh": {
+      "name": "知识挑战",
+      "description": "根据本站的公开摘要猜标题，作答后查看得分与原文来源。"
+    },
+    "ja": {
+      "name": "クイズ",
+      "description": "サイトの公開記事の要約からタイトルを当てます。答えると点数と元の記事が見られます。"
+    }
+  },
+  "icon": "bolt",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ]
+}

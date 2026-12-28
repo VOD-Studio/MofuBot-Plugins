@@ -1,0 +1,23 @@
+{
+  "id": "cards",
+  "name": "Picture Cards",
+  "version": "1.1.0",
+  "description": "Turn a short message or notice into a picture. Needs a browser set up in the admin.",
+  "locales": {
+    "zh": {
+      "name": "图片卡片",
+      "description": "把短句、通知或寄语排成一张图片。需要在后台配置浏览器。"
+    },
+    "ja": {
+      "name": "画像カード",
+      "description": "短い文章やお知らせを一枚の画像に。管理画面でブラウザの設定が必要です。"
+    }
+  },
+  "icon": "paint",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ]
+}

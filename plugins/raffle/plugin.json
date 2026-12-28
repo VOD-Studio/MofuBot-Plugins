@@ -1,0 +1,23 @@
+{
+  "id": "raffle",
+  "name": "Group Raffle",
+  "version": "1.1.0",
+  "description": "Start a raffle in a chat room, one ticket per person, and see the last result after the draw.",
+  "locales": {
+    "zh": {
+      "name": "群抽奖",
+      "description": "在聊天室里发起抽奖，每人一份，开奖后可查看最近结果。"
+    },
+    "ja": {
+      "name": "グループ抽選",
+      "description": "チャットルームで抽選を始めます。一人一枚で、抽選後に結果を見られます。"
+    }
+  },
+  "icon": "persona",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ]
+}

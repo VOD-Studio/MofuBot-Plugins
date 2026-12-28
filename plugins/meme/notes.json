@@ -1,0 +1,8 @@
+{
+  "1.6.0": {
+    "min_mofubot": "0.2.21",
+    "en": "Moved to the official plugin catalog with room-isolated catchphrases, direct call-and-response replies, natural overheard attention boosts on MofuBot 0.2.27+, and unified English /meme and /newmemes commands.",
+    "zh": "迁入官方插件目录，支持直接接梗、分聊天室保存管理员教学的本群暗号、MofuBot 0.2.27+ 群聊旁听自然感知暗号，并统一使用英文 /meme 与 /newmemes 命令。",
+    "ja": "公式プラグインカタログへ移行。合言葉への直接返答、ルーム別カスタム合言葉、MofuBot 0.2.27 以降の自然な聞き耳連動、英語コマンド /meme・/newmemes に対応しました。"
+  }
+}

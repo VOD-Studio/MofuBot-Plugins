@@ -1,0 +1,23 @@
+{
+  "id": "discover",
+  "name": "Discover",
+  "version": "1.1.0",
+  "description": "See what is new on this site, search by topic, or pick something recent at random.",
+  "locales": {
+    "zh": {
+      "name": "内容发现",
+      "description": "查看本站最新公开内容，按主题查找，或从近期内容里随机挑一条。"
+    },
+    "ja": {
+      "name": "コンテンツ発見",
+      "description": "サイトの新着を見たり、テーマで探したり、最近の記事からランダムに選んだりします。"
+    }
+  },
+  "icon": "sign",
+  "author": "MofuBot",
+  "network": [],
+  "protocol": 1,
+  "command": [
+    "./plugin"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "tools": [
+    {
+      "name": "poll_status",
+      "title": "Check the poll",
+      "locales": {
+        "ja": "投票を確認",
+        "zh": "查看群投票"
+      },
+      "description": "查看当前聊天室的投票进度和最近一次结果，不查看个人选票。",
+      "read_only": true
+    }
+  ],
+  "commands": [
+    {
+      "name": "poll",
+      "description": "Start a poll: /poll question option1 option2. Without arguments, show the current one",
+      "locales": {
+        "ja": "投票を始める：/poll 質問 選択肢1 選択肢2。何も書かなければ今の投票を表示",
+        "zh": "发起群投票：/poll 问题 选项1 选项2；不带参数查看"
+      }
+    },
+    {
+      "name": "vote",
+      "description": "Vote in the current poll: /vote number",
+      "locales": {
+        "ja": "今の投票に一票：/vote 番号",
+        "zh": "给当前群投票投一票：/vote 序号"
+      }
+    },
+    {
+      "name": "endpoll",
+      "description": "End the poll and announce the result",
+      "locales": {
+        "ja": "投票を締め切って結果を発表",
+        "zh": "结束当前群投票并公布计票结果"
+      }
+    },
+    {
+      "name": "cancelpoll",
+      "description": "Cancel the current poll",
+      "locales": {
+        "ja": "今の投票を取り消す",
+        "zh": "取消当前群投票"
+      }
+    }
+  ]
+}
