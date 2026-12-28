@@ -1,4 +1,9 @@
 {
+  "2.0.3": {
+    "en": "Updated the MofuBot plugin SDK",
+    "zh": "升级 MofuBot 插件 SDK",
+    "ja": "MofuBot プラグイン SDK を更新"
+  },
   "2.0.2": {
     "en": "Updated the MofuBot plugin SDK to v0.2.31",
     "zh": "升级 MofuBot 插件 SDK 至 v0.2.31",

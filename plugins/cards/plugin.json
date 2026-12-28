@@ -1,7 +1,7 @@
 {
   "id": "cards",
   "name": "Picture Cards",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Turn a short message or notice into a picture. Needs a browser set up in the admin.",
   "locales": {
     "zh": {

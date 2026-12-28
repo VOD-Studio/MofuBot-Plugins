@@ -1,7 +1,7 @@
 {
   "id": "rhythm",
   "name": "Daily Rhythm",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Give the character plans that last through the day, a sleep schedule and occasional fictional colds. Works in conversation without commands.",
   "locales": {
     "zh": {
