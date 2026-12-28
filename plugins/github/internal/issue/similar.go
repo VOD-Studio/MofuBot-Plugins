@@ -16,9 +16,14 @@ var (
 )
 
 // alike 找出标题相近的 issue。GitHub 的搜索不会切分中文，所以再和最近 100 个逐个比。
-func (d *Desk) alike(ctx context.Context, repo, title string, info Info) []Similar {
-	list := slices.Clone(info.Recent)
-	for _, w := range anchors(title) {
+func (d *Desk) alike(ctx context.Context, repo, title string, info Info, search bool) []Similar {
+	list := info.Recent
+	var words []string
+	if search {
+		words = anchors(title)
+		list = slices.Clone(list)
+	}
+	for _, w := range words {
 		found, err := d.GitHub.Search(ctx, repo, w)
 		if err != nil {
 			slog.Warn("查重没有搜完", "repo", repo, "error", err)

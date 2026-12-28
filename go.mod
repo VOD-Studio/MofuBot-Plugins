@@ -4,9 +4,10 @@ go 1.26.12
 
 require (
 	github.com/6tail/lunar-go v1.4.8
-	github.com/VOD-Studio/mofubot v0.2.35-0.20261228113417-81d8901308da
-	go.yaml.in/yaml/v3 v3.0.6
+	github.com/VOD-Studio/mofubot v0.2.35-0.20261228140004-47f402521db7
 )
+
+require go.yaml.in/yaml/v3 v3.0.6
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
