@@ -202,7 +202,7 @@ func (n *Notice) news(ctx context.Context, repo string, list []issue.Notice) err
 		if err != nil {
 			return err
 		}
-		all, err := n.Desk.GitHub.Runs(ctx, repo, info.Branch)
+		all, err := n.Desk.GitHub.Runs(ctx, repo, info.Branch, m.Run.Add(-24*time.Hour)) // 记的是结束的时间，跑得久的开始得更早
 		if err != nil {
 			return err
 		}

@@ -286,6 +286,20 @@ func (d *Desk) lock(id string) (unlock func(), ok bool) {
 	}, true
 }
 
+// wait 等前一件事做完再锁上。
+func (d *Desk) wait(ctx context.Context, id string) (unlock func(), err error) {
+	for {
+		if unlock, ok := d.lock(id); ok {
+			return unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 // Running 表示正在提交，不是上次中断留下的。
 func (d *Desk) Running(id string) bool {
 	d.mu.Lock()

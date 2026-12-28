@@ -82,6 +82,16 @@ func TestNews(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 
+	// 停机时跑了很多次，靠前的失败也不漏。
+	b.now = b.now.Add(10 * time.Minute)
+	b.hub.runs = append([]gh.Run{{Name: "CI", Title: "很早就坏了", Conclusion: "failure", Updated: b.now.Add(-5 * time.Minute)}}, b.hub.runs...)
+	for range 150 {
+		b.hub.runs = append([]gh.Run{{Name: "别的", Conclusion: "success", Updated: b.now}}, b.hub.runs...)
+	}
+	if got = b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "CI 失败了：很早就坏了") {
+		t.Fatalf("%+v", got)
+	}
+
 	b.act("unnotice", map[string]any{"key": issue.Key(private) + "|o/app"}, nil)
 	b.now = b.now.Add(10 * time.Minute)
 	b.hub.runs = append([]gh.Run{{Name: "CI", Conclusion: "failure", Updated: b.now}}, b.hub.runs...)

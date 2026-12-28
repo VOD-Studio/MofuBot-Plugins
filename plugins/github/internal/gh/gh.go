@@ -405,7 +405,7 @@ type Release struct {
 // Releases 列出最近发布的版本，新的在前，不含草稿。
 func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 	var out []Release
-	err := c.get(ctx, "/repos/"+repo+"/releases?per_page=20", &out)
+	err := c.get(ctx, "/repos/"+repo+"/releases?per_page=100", &out)
 	return slices.DeleteFunc(out, func(r Release) bool { return r.Draft || r.Published.IsZero() }), err
 }
 
@@ -425,18 +425,26 @@ func (r Run) Failed() bool {
 	return r.Conclusion == "failure" || r.Conclusion == "timed_out" || r.Conclusion == "startup_failure"
 }
 
-// Runs 列出一个分支上最近结束的运行，新的在前。仓库没有开 Actions 或令牌看不到时为空。
-func (c *Client) Runs(ctx context.Context, repo, branch string) ([]Run, error) {
-	var out struct {
-		Runs []Run `json:"workflow_runs"`
-	}
-	q := url.Values{"branch": {branch}, "status": {"completed"}, "per_page": {"50"}, "exclude_pull_requests": {"true"}}
-	err := c.get(ctx, "/repos/"+repo+"/actions/runs?"+q.Encode(), &out)
-	if errors.Is(err, ErrAccess) {
-		return nil, nil
+// Runs 列出一个分支上 since 以后开始、已经结束的运行，新的在前。仓库没有开 Actions 或令牌看不到时为空。
+func (c *Client) Runs(ctx context.Context, repo, branch string, since time.Time) ([]Run, error) {
+	var all []Run
+	q := url.Values{"branch": {branch}, "status": {"completed"}, "created": {">=" + since.UTC().Format(time.RFC3339)}, "per_page": {"100"}, "exclude_pull_requests": {"true"}}
+	for page := 1; page <= 10; page++ { // 带条件时 GitHub 最多给 1000 个
+		var out struct {
+			Runs []Run `json:"workflow_runs"`
+		}
+		q.Set("page", strconv.Itoa(page))
+		if err := c.get(ctx, "/repos/"+repo+"/actions/runs?"+q.Encode(), &out); errors.Is(err, ErrAccess) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if all = append(all, out.Runs...); len(out.Runs) < 100 {
+			break
+		}
 	}
 	// 复刻仓库里同名的分支也会列出来，只要推送、定时和手动触发的。
-	return slices.DeleteFunc(out.Runs, func(r Run) bool { return strings.HasPrefix(r.Event, "pull_request") }), err
+	return slices.DeleteFunc(all, func(r Run) bool { return strings.HasPrefix(r.Event, "pull_request") }), nil
 }
 
 // Count 按 GitHub 的搜索条件数 issue 和 PR，并返回最前面的几个。
