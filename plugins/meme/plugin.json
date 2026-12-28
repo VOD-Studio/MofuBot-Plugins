@@ -1,7 +1,7 @@
 {
 	"id": "meme",
 	"name": "Meme Wiki",
-	"version": "1.6.0",
+	"version": "1.6.1",
 	"description": "Finish familiar call-and-response jokes, learn room catchphrases and explain Chinese slang on request.",
 	"locales": {
 		"zh": {

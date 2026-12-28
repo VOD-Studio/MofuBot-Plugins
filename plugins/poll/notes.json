@@ -1,4 +1,9 @@
 {
+  "1.1.1": {
+    "en": "Updated the MofuBot plugin SDK",
+    "zh": "升级 MofuBot 插件 SDK",
+    "ja": "MofuBot プラグイン SDK を更新"
+  },
   "1.1.0": {
     "en": "Moved to the official plugin catalog with unified English /poll, /vote, /endpoll and /cancelpoll commands.",
     "zh": "迁入官方插件目录并统一使用英文 /poll、/vote、/endpoll 与 /cancelpoll 命令，保留原有投票存档格式。",

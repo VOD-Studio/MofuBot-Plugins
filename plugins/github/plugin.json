@@ -1,0 +1,118 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "min_mofubot": "0.2.35",
+  "requires": [
+    "storage/1",
+    "ui.tree/1",
+    "chat/1"
+  ],
+  "description": "Turn what people report in a chat into GitHub issues. Follows the repository's issue templates, includes pictures and videos, masks private details, and posts only after an admin confirms.",
+  "locales": {
+    "zh": {
+      "name": "GitHub",
+      "description": "把群里的反馈整理成 GitHub issue：套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
+    },
+    "ja": {
+      "name": "GitHub",
+      "description": "グループの報告を GitHub の issue にまとめます。リポジトリのテンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
+    }
+  },
+  "icon": "doc",
+  "author": "MofuBot",
+  "network": [
+    "api.github.com",
+    "uploads.github.com"
+  ],
+  "protocol": 1,
+  "permissions": [
+    {
+      "id": "storage",
+      "reason": "Keeps drafts and settings.",
+      "locales": {
+        "zh": "保存草稿和设置。",
+        "ja": "下書きと設定を保存します。"
+      }
+    },
+    {
+      "id": "chat.read",
+      "reason": "Reads the message someone replies to with /issue, the related messages around it, and replies to its own questions.",
+      "locales": {
+        "zh": "读取有人用 /issue 回复的消息和前后有关的消息，以及对它提问的回答。",
+        "ja": "/issue と返信されたメッセージとその前後の関連する発言、質問への返事を読みます。"
+      }
+    },
+    {
+      "id": "chat.send",
+      "reason": "Asks for missing details and consent, and posts the issue link.",
+      "locales": {
+        "zh": "询问缺少的信息和是否同意公开，并发送 issue 的链接。",
+        "ja": "足りない情報や公開の同意を尋ね、issue のリンクを送ります。"
+      }
+    },
+    {
+      "id": "models",
+      "optional": true,
+      "reason": "Picks the template and fills it in from the messages. Without it, the original words are used.",
+      "locales": {
+        "zh": "从消息里选模板、填栏目。不给时直接用原话。",
+        "ja": "発言からテンプレートを選んで記入します。許可しない場合は元の発言をそのまま使います。"
+      }
+    }
+  ],
+  "command": [
+    "./plugin"
+  ],
+  "config": [
+    {
+      "key": "token",
+      "label": "GitHub token",
+      "type": "secret",
+      "help": "Creates issues and uploads pictures as the account that owns it. Use a classic token with public_repo (repo for private repositories), or a fine-grained token with read and write access to Issues and Contents of the repositories. A bot account is best.",
+      "note": "Issues are posted under this account.",
+      "locales": {
+        "zh": {
+          "label": "GitHub 令牌",
+          "help": "用这个账号新建 issue 和上传图片。可以用经典令牌，勾选 public_repo（私有仓库勾 repo）；也可以用细粒度令牌，给要用的仓库开 Issues 和 Contents 的读写。最好用专门的机器人账号。",
+          "note": "issue 会以这个账号的名义发出。"
+        },
+        "ja": {
+          "label": "GitHub のトークン",
+          "help": "このアカウントで issue を作り、画像を送ります。classic トークンなら public_repo（非公開リポジトリは repo）、fine-grained トークンなら対象リポジトリの Issues と Contents の読み書きを付けます。専用のボットアカウントがおすすめです。",
+          "note": "issue はこのアカウントの名前で投稿されます。"
+        }
+      }
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "type": "text",
+      "help": "Used for times such as /issue 14:00-14:30. Use an IANA name such as Asia/Shanghai.",
+      "locales": {
+        "zh": {
+          "label": "时区",
+          "help": "/issue 14:00-14:30 里的时间按它算。填写 IANA 时区名称，例如 Asia/Shanghai。"
+        },
+        "ja": {
+          "label": "タイムゾーン",
+          "help": "/issue 14:00-14:30 のような時刻に使います。Asia/Shanghai のような IANA の名前を書きます。"
+        }
+      },
+      "default": "Asia/Shanghai"
+    }
+  ],
+  "ui": [
+    {
+      "id": "github",
+      "at": "app",
+      "audience": "admin",
+      "title": "GitHub",
+      "locales": {
+        "zh": "GitHub",
+        "ja": "GitHub"
+      },
+      "icon": "doc"
+    }
+  ]
+}
