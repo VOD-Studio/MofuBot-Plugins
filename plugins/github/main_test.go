@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
@@ -46,6 +48,9 @@ type hub struct {
 	runs     []gh.Run
 	// found 按搜索条件里的词返回数量。
 	found map[string]int
+	// files 是仓库里的文件，wiki 是 Wiki 的页面，blobs 数下载了几次。
+	files, wiki map[string]string
+	blobs       int
 	*httptest.Server
 }
 
@@ -57,7 +62,7 @@ func newHub(t *testing.T) *hub {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	mux.HandleFunc("GET /repos/o/app", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
+		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "has_wiki": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
 	})
 	mux.HandleFunc("GET /repos/o/app/contents/.github/ISSUE_TEMPLATE", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, []map[string]any{{"name": "bug_report.yml", "type": "file"}, {"name": "config.yml", "type": "file"}, {"name": "feature_request.yml", "type": "file"}})
@@ -117,6 +122,36 @@ func newHub(t *testing.T) *hub {
 			}
 		}
 		reply(w, map[string]any{"items": []gh.Issue{}})
+	})
+	mux.HandleFunc("GET /repos/o/app/git/trees/dev", func(w http.ResponseWriter, _ *http.Request) {
+		out := []gh.File{}
+		for name, text := range h.files {
+			out = append(out, gh.File{Path: name, Type: "blob", SHA: hex.EncodeToString([]byte(name + text)), Size: int64(len(text))})
+		}
+		reply(w, map[string]any{"tree": out})
+	})
+	mux.HandleFunc("GET /repos/o/app/git/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.blobs++
+		h.mu.Unlock()
+		for name, text := range h.files {
+			if hex.EncodeToString([]byte(name+text)) == r.PathValue("sha") {
+				reply(w, map[string]any{"content": []byte(text)})
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /wiki/o/app/{page}", func(w http.ResponseWriter, r *http.Request) {
+		text, ok := h.wiki[strings.TrimSuffix(r.PathValue("page"), ".md")]
+		if r.Header.Get("Authorization") != "" {
+			t.Error("取 Wiki 不该带令牌")
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, text)
 	})
 	mux.HandleFunc("GET /repos/o/app/actions/runs", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("branch") != "dev" {
@@ -269,6 +304,7 @@ type bench struct {
 	room  *plugintest.Room
 	desk  *issue.Desk
 	track *follow.Follow
+	docs  *docs.Library
 	now   time.Time
 }
 
@@ -278,10 +314,10 @@ func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 	b.room = plugintest.NewRoom(t)
 	b.room.RoomRef = room
 	client := gh.New("token")
-	client.API, client.Uploads = b.hub.URL, b.hub.URL
+	client.API, client.Uploads, client.Raw = b.hub.URL, b.hub.URL, b.hub.URL
 	b.now = start.Add(20 * time.Minute)
-	b.desk, b.track = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}
-	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host})
+	b.desk, b.track, b.docs = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}, &docs.Library{}
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track, b.docs), plugintest.Options{Host: b.group.host})
 	b.act("add", nil, map[string]any{"repo": "https://github.com/o/app"})
 	b.act("rules", nil, map[string]any{"room:s|telegram:-1001": []any{"o/app"}, "who": "everyone", "ask": true})
 	return b
@@ -295,6 +331,7 @@ func (b *bench) act(action string, args, form map[string]any) ui.Reply {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	return out
 }
 
@@ -328,6 +365,7 @@ func (b *bench) command(m plugin.ChatMessage) string {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	return out.Text
 }
 
@@ -349,6 +387,7 @@ func (b *bench) press(who, data string, manage bool) string {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	return out.Toast
 }
 
@@ -442,6 +481,7 @@ func TestWholeWay(t *testing.T) {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	d = b.only()
 	if d.Values["version"] != "0.7.4" || len(d.Missing()) != 0 {
 		t.Fatalf("没有填上：%v", d.Values)

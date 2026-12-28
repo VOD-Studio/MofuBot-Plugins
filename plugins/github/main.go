@@ -10,19 +10,20 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/board"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
 )
 
-func main() { newPlugin(&issue.Desk{}, &follow.Follow{}).Serve() }
+func main() { newPlugin(&issue.Desk{}, &follow.Follow{}, &docs.Library{}).Serve() }
 
 // newPlugin 装配插件。desk 里已经有 GitHub 时用它，测试用来换成假的。
-func newPlugin(desk *issue.Desk, track *follow.Follow) *plugin.Plugin {
-	track.Desk = desk
+func newPlugin(desk *issue.Desk, track *follow.Follow, shelf *docs.Library) *plugin.Plugin {
+	track.Desk, shelf.Desk = desk, desk
 	news := &notice.Notice{Desk: desk}
-	page := &board.Board{Desk: desk, Follow: track, Notice: news}
+	page := &board.Board{Desk: desk, Follow: track, Notice: news, Docs: shelf}
 	return &plugin.Plugin{
 		Init: func(_ context.Context, h *plugin.Host, p plugin.InitializeParams) error {
 			if p.DataDir == "" {
@@ -42,6 +43,9 @@ func newPlugin(desk *issue.Desk, track *follow.Follow) *plugin.Plugin {
 			page.Zone = zone
 			track.Init(h)
 			news.Init(h, zone)
+			if err := shelf.Init(h, p.DataDir); err != nil {
+				return err
+			}
 			return desk.Init(h, p.DataDir, zone)
 		},
 		Commands: []plugin.Command{{
@@ -62,8 +66,14 @@ func newPlugin(desk *issue.Desk, track *follow.Follow) *plugin.Plugin {
 				arrange(ctx, track)
 				return track.Command(ctx, args, s)
 			},
+		}, {
+			CommandInfo: plugin.CommandInfo{
+				Name: "docs", Description: "Answer a question from the repository's README, docs, wiki and release notes, with sources",
+				Locales: map[string]string{"zh": "从仓库的说明、文档、Wiki 和发布说明里找答案，并注明出处", "ja": "リポジトリの README、文書、Wiki、リリースノートから出典付きで答えます"},
+			},
+			Run: shelf.Command,
 		}},
-		Tools: track.Tools(),
+		Tools: append(track.Tools(), shelf.Tool()),
 		Message: func(ctx context.Context, p plugin.MessageParams) (plugin.MessageResult, error) {
 			if out, err := desk.Message(ctx, p); err != nil || out.Handled {
 				return out, err

@@ -55,6 +55,8 @@ type Settings struct {
 	Silent bool `json:"silent,omitempty"`
 	// Notices 是往哪里发仓库的动态。
 	Notices []Notice `json:"notices,omitempty"`
+	// Answers 是哪些仓库的文档可以拿来回答，没有写的看仓库是不是公开。
+	Answers map[string]bool `json:"answers,omitempty"`
 }
 
 // 可以通知的动态。

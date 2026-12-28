@@ -76,6 +76,7 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 | Pick a repository | `/issue name` when the chat has several. The first is the default |
 | Add missing details | Reply to the bot's message with text or pictures |
 | Read issues | `/issues` lists open ones, `/issues word` searches titles, `/issues 12` opens #12. You can also just ask the bot whether something was reported |
+| Ask the docs | `/docs How do I import a subscription`, reply to a question with `/docs`, or just ask the bot. Answers name their sources |
 | Comment, close, reopen | Chat admins reply to the message about #12 to comment, after a confirmation, and use the buttons to close or reopen it. This can be turned off in the admin panel |
 
 **Before anything is posted**
@@ -91,7 +92,9 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 
 **Notices**: on the Notices page, choose a chat or your private chat with the bot, then turn on releases, new issues, new pull requests, and checks failing or recovering on the default branch. Repositories are checked every 5 minutes and news is combined into one message. A check that keeps failing is reported once, then again when it recovers. A digest of the day before can be sent at an hour you choose, and quiet days are skipped. For checks of private repositories, a fine-grained token also needs read access to Actions.
 
-**What is sent**: masked text and up to four pictures go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media and messages are deleted once posted or dropped, and drafts left alone are deleted after 30 days.
+**Docs**: answers come from the Markdown files in the repository, its wiki and the notes of the last 20 releases. An answer that can't name its source is not sent. The closest sections are listed instead. When someone asks after an hour, the docs are updated in the background, and only changed files are downloaded. Public repositories are on by default. Turn private ones on from the Docs page, since anyone in the chat can ask. Wikis are read for public repositories only, and pages must be reachable from the home page or sidebar.
+
+**What is sent**: masked text, up to four pictures, and for questions about the docs, the question and the matching sections go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media and messages are deleted once posted or dropped, and drafts left alone are deleted after 30 days.
 
 **Limits**: Telegram lets bots download files up to 20 MB. GitHub accepts images up to 10 MB, and videos up to 10 MB or 100 MB on paid plans. Uploads use the same endpoint as [GitHub CLI `--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli). GitHub has not documented it, and uploaded files can't be deleted. GitHub Enterprise Server is not supported.
 
