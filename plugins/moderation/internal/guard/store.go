@@ -71,6 +71,8 @@ func Defaults() Settings {
 	}
 }
 
+func (s Settings) verifies() bool { return !s.Off && s.Enforce && s.Check }
+
 func (s Settings) rules() rules.Config {
 	return rules.Config{Level: s.Level, Words: s.Words, Allow: s.Allow, NewLinks: s.NewLinks}
 }
@@ -205,6 +207,8 @@ type Pending struct {
 	MessageID string            `json:"message_id,omitempty"`
 	Until     int64             `json:"until"`
 	Keep      bool              `json:"keep,omitempty"`
+	// 空值是等待点按钮；一旦进入解禁流程，就不能再转成超时处罚。
+	Resolution string `json:"resolution,omitempty"`
 }
 
 // Reads 是一个群今天让模型读了几张图片。

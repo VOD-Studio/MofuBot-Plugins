@@ -144,36 +144,109 @@ func (l tongue) form(set Settings, key string, target map[string]any) ui.Node {
 }
 
 func (g *Guard) change(ctx context.Context, r plugin.UIRequest, l tongue) (ui.Reply, error) {
+	g.policy.Lock()
+	out, release, err := g.savePolicy(ctx, r, l)
+	g.policy.Unlock()
+	for _, key := range release {
+		warn("没有解开验证禁言", g.settleCheck(ctx, key))
+	}
+	return out, err
+}
+
+func (g *Guard) savePolicy(ctx context.Context, r plugin.UIRequest, l tongue) (ui.Reply, []string, error) {
 	key, _ := r.Args["group"].(string)
 	group := parseGroup(key)
 	set, own, err := g.Settings(ctx, group)
 	if err != nil {
-		return ui.Reply{}, err
+		return ui.Reply{}, nil, err
 	}
+	out := ui.Reply{Reload: true}
 	if key != "" && !own && r.Action != "own" {
-		return ui.Reply{Reload: true}, nil // 别人刚改回共用的规则
+		return out, nil, nil // 别人刚改回共用的规则
 	}
-	at := settingsKey(group)
+	next := set
 	switch r.Action {
 	case "own":
-		return ui.Reply{Reload: true}, settings.Put(ctx, g.host, at, set)
+		if key == "" || own {
+			return out, nil, nil
+		}
 	case "share":
 		if key == "" {
-			return ui.Reply{}, nil
+			return ui.Reply{}, nil, nil
 		}
-		return ui.Reply{Reload: true}, settings.Delete(ctx, g.host, at)
+		next, _, err = g.Settings(ctx, Group{})
+		if err != nil {
+			return ui.Reply{}, nil, err
+		}
 	case "enforce":
-		set.Enforce, _ = r.Args["on"].(bool)
-		return ui.Reply{Reload: true}, settings.Put(ctx, g.host, at, set)
+		next.Enforce, _ = r.Args["on"].(bool)
+	default:
+		if bad := l.fill(&next, r.Form); len(bad) > 0 {
+			return ui.Reply{Errors: bad}, nil, nil
+		}
+		out.Toast = &ui.Toast{Text: l.say("保存好了", "Saved", "保存しました"), Tone: ui.Mint}
 	}
-	bad := l.fill(&set, r.Form)
-	if len(bad) > 0 {
-		return ui.Reply{Errors: bad}, nil
+
+	var release []string
+	if set.verifies() != next.verifies() || (set.verifies() && set.CheckKeep != next.CheckKeep) {
+		release, err = g.stopChecks(ctx, group)
+		if err != nil {
+			return ui.Reply{}, release, err
+		}
 	}
-	if err := settings.Put(ctx, g.host, at, set); err != nil {
-		return ui.Reply{}, err
+	at := settingsKey(group)
+	if r.Action == "share" {
+		err = settings.Delete(ctx, g.host, at)
+	} else {
+		err = settings.Put(ctx, g.host, at, next)
 	}
-	return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.say("保存好了", "Saved", "保存しました"), Tone: ui.Mint}}, nil
+	if err != nil {
+		return ui.Reply{}, release, err
+	}
+	g.policySeq++
+	g.changes[at] = g.policySeq
+	return out, release, nil
+}
+
+// stopChecks 先存下取消验证，再改设置；即使重新开启也不会恢复旧验证。
+func (g *Guard) stopChecks(ctx context.Context, group Group) (release []string, err error) {
+	prefix := ""
+	if group.GroupID != "" {
+		prefix = group.key() + "|"
+	}
+	var stopped error
+	owns := map[Group]bool{}
+	err = each(ctx, g, pending, prefix, func(e plugin.Entry[Pending]) bool {
+		p := e.Value
+		if p.Resolution == checkDone {
+			return true
+		}
+		if group.GroupID == "" {
+			own, known := owns[p.Group]
+			if !known {
+				_, own, stopped = settings.Get(ctx, g.host, p.Group.key())
+				if stopped != nil {
+					return false
+				}
+				owns[p.Group] = own
+			}
+			if own {
+				return true
+			}
+		}
+		if p.Resolution != checkRelease {
+			p.Resolution = checkRelease
+			if stopped = pending.Put(ctx, g.host, e.Key, p); stopped != nil {
+				return false
+			}
+		}
+		release = append(release, e.Key)
+		return true
+	})
+	if stopped != nil {
+		return release, stopped
+	}
+	return release, err
 }
 
 // fill 把表单写进 set，返回哪一项不对。

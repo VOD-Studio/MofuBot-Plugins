@@ -22,61 +22,105 @@ const (
 var (
 	errGone    = errors.New("这条记录已经不在了")
 	errHandled = errors.New("已经处理过了")
+	errManager = errors.New("只有这个群的管理员能处理")
 )
 
 // Decide 由管理员处理一条记录。他亲手点的，试运行时也真的执行。
 func (g *Guard) Decide(ctx context.Context, id, action, by string) (Case, error) {
+	return g.decide(ctx, id, action, by, nil)
+}
+
+func (g *Guard) decide(ctx context.Context, id, action, by string, button *plugin.PressParams) (Case, error) {
 	g.deciding.Lock()
 	defer g.deciding.Unlock()
 	c, found, err := cases.Get(ctx, g.host, id)
 	if err != nil {
 		return c, err
 	}
-	if !found {
+	if !found || button != nil && c.SiteID != button.Room.SiteID {
 		return c, errGone
 	}
+	// 私信里的按钮也按原群的身份判断，等到轮到它执行时再查。
+	checkManager := func() error {
+		if button != nil && !g.manages(ctx, c.Room, button.Person.ID) {
+			return errManager
+		}
+		return nil
+	}
 	if !slices.Contains(c.choices(), action) {
+		if err := checkManager(); err != nil {
+			return c, err
+		}
 		return c, errHandled
 	}
 	before := c
-	c.Last = by
-	switch action {
-	case Ignore:
-		c.State = Ignored
-	case Undo, Trust:
-		if err := g.lift(ctx, c); err != nil {
-			return before, err
+	run := func() error {
+		if err := checkManager(); err != nil {
+			return fmt.Errorf("%w: %w", plugin.ErrRefused, err)
 		}
-		if err := g.forgive(ctx, c, action == Trust); err != nil {
-			return before, err
-		}
-		if c.State == Done || c.State == Failed {
-			c.State = Undone
-		} else {
-			c.State = Ignored
-		}
-	default:
-		if c.MessageID != "" && (c.State != Done || action == Delete) {
-			// 消息可能已经被人删了，删不掉也继续处罚。
-			err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: c.Room, Action: plugin.ModerateDelete, MessageIDs: []string{c.MessageID}})
-			if action == Delete && err != nil {
-				return before, err
-			}
-		}
-		c.Action, c.Hours = action, 0
-		if action == Mute {
-			set, _, err := g.Settings(ctx, c.Group)
+		if action != Ignore {
+			p, err := g.confirmTarget(ctx, c.Room, c.Person, action == Undo || action == Trust)
 			if err != nil {
-				return before, err
+				return fmt.Errorf("%w: %w", plugin.ErrRefused, err)
 			}
-			c.Hours = set.MuteHours
+			c.Person = p
 		}
-		c.State = ""
-		if g.apply(ctx, &c); c.State == Failed {
-			return before, errors.New(c.Note)
+		c.Last = by
+		switch action {
+		case Ignore:
+			c.State = Ignored
+		case Undo, Trust:
+			if err := g.lift(ctx, c); err != nil {
+				return err
+			}
+			if err := g.forgive(ctx, c, action == Trust); err != nil {
+				return err
+			}
+			if c.State == Done || c.State == Failed {
+				c.State = Undone
+			} else {
+				c.State = Ignored
+			}
+		default:
+			c.Action, c.Hours = action, 0
+			if action == Mute {
+				set, _, err := g.Settings(ctx, c.Group)
+				if err != nil {
+					return fmt.Errorf("%w: %w", plugin.ErrRefused, err)
+				}
+				c.Hours = set.MuteHours
+			}
+			if c.MessageID != "" && (c.State != Done || action == Delete) {
+				// 消息可能已经被人删了，删不掉也继续处罚。
+				err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: c.Room, Action: plugin.ModerateDelete, MessageIDs: []string{c.MessageID}})
+				if action == Delete && err != nil {
+					return err
+				}
+			}
+			c.State = ""
+			return g.apply(ctx, &c)
 		}
+		return nil
 	}
-	if err := cases.Put(ctx, g.host, id, c); err != nil {
+
+	switch {
+	case action == Mute || action == Kick || action == Ban,
+		(action == Undo || action == Trust) && c.liftAction() == plugin.ModerateUnmute:
+		err = g.overrideCheck(ctx, c.Group, c.Person.ID, run)
+	default:
+		err = run()
+	}
+	if err != nil {
+		return before, err
+	}
+	if err := cases.Update(ctx, g.host, id, func(latest *Case) error {
+		if latest.Kind == "" {
+			return errGone
+		}
+		c.Cards = latest.Cards
+		*latest = c
+		return nil
+	}); err != nil {
 		return c, err
 	}
 	g.refresh(ctx, id, c)
@@ -114,16 +158,24 @@ func (c Case) choices() []string {
 	return nil
 }
 
-// lift 解除还在生效的处罚。踢出和删消息没有可以解除的。
+// liftAction 是这条已执行的处罚对应的解除操作。踢出和删消息不能解除。
+func (c Case) liftAction() string {
+	if c.State == Done {
+		switch c.Action {
+		case Mute, Hold:
+			return plugin.ModerateUnmute
+		case Ban:
+			return plugin.ModerateUnban
+		}
+	}
+	return ""
+}
+
 func (g *Guard) lift(ctx context.Context, c Case) error {
-	if c.State != Done {
-		return nil
+	if action := c.liftAction(); action != "" {
+		return g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: c.Room, Action: action, Person: c.Person.ID})
 	}
-	action := map[string]string{Mute: plugin.ModerateUnmute, Hold: plugin.ModerateUnmute, Ban: plugin.ModerateUnban}[c.Action]
-	if action == "" {
-		return nil
-	}
-	return g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: c.Room, Action: action, Person: c.Person.ID})
+	return nil
 }
 
 // forgive 去掉这条记录记下的一次，trusted 时以后都放行。
@@ -265,18 +317,22 @@ func (g *Guard) tell(ctx context.Context, set Settings, id string, c *Case) bool
 			continue
 		}
 		key := c.SiteID + "|" + p.ID
-		g.mu.Lock()
-		skip := now.Sub(g.silent[key]) < time.Hour
-		g.mu.Unlock()
-		if skip {
-			continue
+		if c.Kind != KindReport {
+			g.mu.Lock()
+			skip := now.Sub(g.silent[key]) < time.Hour
+			g.mu.Unlock()
+			if skip {
+				continue
+			}
 		}
 		sent, err := g.host.ChatSend(ctx, plugin.ChatSendParams{Room: c.Room, Person: p.ID, Text: c.card(), Buttons: c.buttons(id), ChatStyle: quiet})
 		if err != nil {
-			// 没找机器人说过话的收不到，过一小时再试。
-			g.mu.Lock()
-			g.silent[key] = now
-			g.mu.Unlock()
+			// 自动通知别反复找收不到私信的人；手工重试举报不等这一个小时。
+			if c.Kind != KindReport {
+				g.mu.Lock()
+				g.silent[key] = now
+				g.mu.Unlock()
+			}
 			continue
 		}
 		c.Cards = append(c.Cards, Card{sent.Room, sent.MessageID})
@@ -287,12 +343,18 @@ func (g *Guard) tell(ctx context.Context, set Settings, id string, c *Case) bool
 // attach 记下卡片发到了哪里。发出去以后可能马上就有人点，所以只改这一项。
 func (g *Guard) attach(ctx context.Context, id string, cards []Card) {
 	var now Case
-	warn("没有记下卡片", cases.Update(ctx, g.host, id, func(c *Case) error {
+	if err := cases.Update(ctx, g.host, id, func(c *Case) error {
+		if c.Kind == "" {
+			return errGone
+		}
 		c.Cards = cards
 		now = *c
 		return nil
-	}))
-	if now.Last != "" {
+	}); err != nil {
+		warn("没有记下卡片", err)
+		return
+	}
+	if now.State != Waiting && now.Last != "" {
 		g.refresh(ctx, id, now)
 	}
 }
@@ -326,19 +388,14 @@ func (g *Guard) press(ctx context.Context, p plugin.PressParams) (plugin.PressRe
 	if kind == "j" {
 		return g.pass(ctx, p, rest)
 	}
-	action, id, _ := strings.Cut(rest, ":")
-	c, found, err := cases.Get(ctx, g.host, id)
-	if err != nil {
-		return plugin.PressResult{}, err
-	}
-	if kind != "c" || !found || c.SiteID != p.Room.SiteID {
+	if kind != "c" {
 		return plugin.PressResult{Toast: errGone.Error()}, nil
 	}
-	// 卡片在私聊里，点的人现在还是不是那个群的管理员要另外查。
-	if !g.manages(ctx, c.Room, p.Person.ID) {
-		return plugin.PressResult{Toast: "只有这个群的管理员能处理", Alert: true}, nil
+	action, id, _ := strings.Cut(rest, ":")
+	c, err := g.decide(ctx, id, action, p.Person.Name, &p)
+	if errors.Is(err, errGone) {
+		return plugin.PressResult{Toast: err.Error()}, nil
 	}
-	c, err = g.Decide(ctx, id, action, p.Person.Name)
 	if errors.Is(err, errHandled) {
 		return plugin.PressResult{Toast: err.Error() + "：" + c.done()}, nil
 	}
@@ -349,6 +406,6 @@ func (g *Guard) press(ctx context.Context, p plugin.PressParams) (plugin.PressRe
 }
 
 func (g *Guard) manages(ctx context.Context, room plugin.RoomRef, person string) bool {
-	list, err := g.host.ChatPeople(ctx, plugin.ChatPeopleParams{Room: room, ID: person})
-	return err == nil && len(list) == 1 && list[0].ID == person && list[0].Manage
+	p, err := g.currentPerson(ctx, room, person)
+	return err == nil && p.Manage
 }

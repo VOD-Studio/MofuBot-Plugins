@@ -42,10 +42,20 @@ var (
 const ad = "招兼职 日入500，加微信：money8888"
 
 func start(t *testing.T, change func(*Settings)) *fake {
-	f := &fake{T: t, room: plugintest.NewRoom(t), g: New(), at: time.Now()}
+	return startHost(t, change, nil)
+}
+
+func startHost(t *testing.T, change func(*Settings), host func(*plugintest.Room, context.Context, string, json.RawMessage) (any, error)) *fake {
+	f := &fake{T: t, room: plugintest.NewRoom(t), g: New(), at: time.Now().Truncate(time.Second)}
 	f.room.Managers = []plugin.ChatPerson{owner, helper}
 	f.g.now = func() time.Time { return f.at }
-	f.Session = plugintest.Start(t, f.g.Plugin(), plugintest.Options{Host: f.room.Host, Granted: []string{plugin.PermissionChatRead, plugin.PermissionChatSend, plugin.PermissionChatModerate, plugin.PermissionModels}})
+	handle := f.room.Host
+	if host != nil {
+		handle = func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			return host(f.room, ctx, method, raw)
+		}
+	}
+	f.Session = plugintest.Start(t, f.g.Plugin(), plugintest.Options{Host: handle, Granted: []string{plugin.PermissionChatRead, plugin.PermissionChatSend, plugin.PermissionChatModerate, plugin.PermissionModels}})
 	set := Defaults()
 	set.Enforce = true
 	if change != nil {
@@ -106,17 +116,6 @@ func (f *fake) cases() (out []plugin.Entry[Case]) {
 		f.Fatal(err)
 	}
 	return out
-}
-
-func (f *fake) eventually(what string, ok func() bool) {
-	f.Helper()
-	for range 200 {
-		if ok() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	f.Fatal("一直没有等到：" + what)
 }
 
 func TestTrialOnlyTakesNotes(t *testing.T) {
@@ -295,6 +294,20 @@ func TestChannelSender(t *testing.T) {
 func TestPictures(t *testing.T) {
 	var asked int
 	f := start(t, func(s *Settings) { s.Pictures = 1 })
+	started := make(chan struct{}, 1)
+	f.room.Fail = func(method string) error {
+		if method == plugin.MethodHostChatMedia {
+			started <- struct{}{}
+		}
+		return nil
+	}
+	looked := func() {
+		t.Helper()
+		ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+		defer stop()
+		awaitSignal(t, ctx, started)
+		awaitPicture(t, ctx, f.g.looks)
+	}
 	f.room.Next = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 		var in plugin.HostGenerateParams
 		if err := json.Unmarshal(raw, &in); err != nil || method != plugin.MethodHostGenerate || len(in.Images) != 1 || in.SiteID != "site" {
@@ -303,34 +316,24 @@ func TestPictures(t *testing.T) {
 		asked++
 		return plugin.Result{Text: "```json\n{\"text\":\"兼职日结 加微信 money8888\"}\n```"}, nil
 	}
-	code := func(text string) []byte {
-		img, err := qrcode.NewQRCodeWriter().Encode(text, gozxing.BarcodeFormat_QR_CODE, 300, 300, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out bytes.Buffer
-		if err := png.Encode(&out, img); err != nil {
-			t.Fatal(err)
-		}
-		return out.Bytes()
-	}
-	f.room.Files = map[string][]byte{"qr": code("https://u.wechat.com/abc"), "text": code("https://github.com/a/b")}
+	f.room.Files = map[string][]byte{"qr": qrImage(t, "https://u.wechat.com/abc"), "text": qrImage(t, "https://github.com/a/b")}
 	photo := func(ref string) func(*plugin.ChatMessage) {
 		return func(m *plugin.ChatMessage) { m.Attachments = []plugin.Attachment{{Kind: plugin.AttachImage, Ref: ref}} }
 	}
 	f.say(stranger, "", photo("qr"))
-	f.eventually("删掉二维码", func() bool { return len(f.did()) == 1 })
+	looked()
+	f.expect("delete 1")
 	if asked != 0 {
 		t.Error("二维码不用模型")
 	}
 	f.at = f.at.Add(time.Hour)
 	f.say(stranger, "", photo("text"))
-	f.eventually("读出图里的字", func() bool { return len(f.did()) == 3 })
+	looked()
 	f.expect("delete 1", "delete 2", "mute telegram:50 86400")
 	// 今天读够了。
 	other := plugin.ChatPerson{ID: "telegram:51"}
 	f.say(other, "", photo("text"))
-	time.Sleep(200 * time.Millisecond)
+	looked()
 	if asked != 1 {
 		t.Errorf("每天只读 1 张，读了 %d 张", asked)
 	}
@@ -356,6 +359,19 @@ func TestPictures(t *testing.T) {
 	if got := again.read(t.Context(), set, group, picture); got == "" || asked != 2 {
 		t.Errorf("第二天应能再读：%q %d", got, asked)
 	}
+}
+
+func qrImage(t *testing.T, text string) []byte {
+	t.Helper()
+	img, err := qrcode.NewQRCodeWriter().Encode(text, gozxing.BarcodeFormat_QR_CODE, 300, 300, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
 }
 
 func TestJoinCheck(t *testing.T) {
@@ -460,20 +476,21 @@ func TestReport(t *testing.T) {
 }
 
 func TestReportFallsBackToRoom(t *testing.T) {
-	f := start(t, nil)
-	f.say(stranger, "嗯", nil)
-	first := true
-	f.room.Fail = func(method string) error {
+	f := manualRoom(t, "", nil, func(method string, raw json.RawMessage) error {
 		if method != plugin.MethodHostChatSend {
 			return nil
 		}
+		var in plugin.ChatSendParams
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return err
+		}
 		// 两个管理员都收不到私信。
-		if len(f.g.silent) < 2 && first {
+		if in.Person != "" {
 			return plugintest.Refused("没有找机器人说过话")
 		}
-		first = false
 		return nil
-	}
+	})
+	f.say(stranger, "嗯", nil)
 	f.order(plugin.ChatPerson{ID: "telegram:80", Name: "热心人"}, "report", "", "1")
 	posts := f.room.Posts()
 	if len(posts) != 1 || posts[0].Person != "" || strings.Contains(posts[0].Text, "热心人") {
@@ -482,7 +499,15 @@ func TestReportFallsBackToRoom(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	f := start(t, nil)
+	kicked := plugin.ChatPerson{ID: "telegram:51", Name: "被踢的人"}
+	f := manualRoom(t, "", func(id string) (plugin.ChatPerson, error) {
+		for _, p := range [...]plugin.ChatPerson{owner, helper, stranger, kicked} {
+			if p.ID == id {
+				return p, nil
+			}
+		}
+		return plugin.ChatPerson{}, nil
+	}, nil)
 	f.say(stranger, "嗯", nil)
 	if got := f.order(stranger, "ban", "", "1"); got != adminsOnly {
 		t.Errorf("别人不能用：%s", got)
@@ -491,16 +516,20 @@ func TestCommands(t *testing.T) {
 	if got := f.order(owner, "mute", "2h 刷屏", "1"); got != "已把 路人 禁言 2 小时。" {
 		t.Error(got)
 	}
+	f.at = f.at.Add(time.Millisecond)
 	if got := f.order(owner, "mute", "@PASSER 30分钟", ""); got != "已把 路人 禁言 30 分钟。" {
 		t.Error(got)
 	}
-	if got := f.order(owner, "kick", "", "1"); got != "已把 路人 移出群。" {
+	f.at = f.at.Add(time.Millisecond)
+	f.room.Put(plugin.ChatMessage{ID: "kick", Sender: kicked, Text: "在"})
+	if got := f.order(owner, "kick", "", "kick"); got != "已把 被踢的人 移出群。" {
 		t.Error(got)
 	}
-	if got := f.order(owner, "ban", "@passer", ""); got != "已把 路人 封禁。" {
+	f.at = f.at.Add(time.Millisecond)
+	if got := f.order(owner, "ban", "@passer", ""); !strings.HasPrefix(got, "已把 路人 封禁。") {
 		t.Error(got)
 	}
-	want := []string{"mute telegram:50 7200", "mute telegram:50 1800", "kick telegram:50 0", "ban telegram:50 0"}
+	want := []string{"mute telegram:50 7200", "mute telegram:50 1800", "kick telegram:51 0", "ban telegram:50 0"}
 	f.expect(want...)
 	if got := f.order(helper, "pardon", "@passer", ""); !strings.Contains(got, "解除") {
 		t.Error(got)
@@ -520,18 +549,36 @@ func TestCommands(t *testing.T) {
 	f.expect(append(want, "unban telegram:50 0", "unmute telegram:50 0")...)
 }
 
-// 插件没见他说过话也能封禁，封禁以后没有消息可以回复，要能用用户名解除。
+// 插件没见他说过话也能封禁；清除历史消息后，仍能按处罚里的编号解除。
 func TestPardonSomeoneNeverSeen(t *testing.T) {
-	f := start(t, nil)
 	early := plugin.ChatPerson{ID: "telegram:55", Name: "早就在的人", Username: "early"}
+	var f *fake
+	f = manualRoom(t, "", func(id string) (plugin.ChatPerson, error) {
+		switch id {
+		case owner.ID:
+			return owner, nil
+		case early.ID:
+			if len(f.room.Actions()) == 0 {
+				return early, nil
+			}
+		}
+		return plugin.ChatPerson{}, nil
+	}, nil)
 	f.room.Put(plugin.ChatMessage{ID: "before", Sender: early, Text: "装插件以前说的", SentAt: f.at.Add(-time.Hour).Unix()})
-	if got := f.order(owner, "ban", "", "before"); got != "已把 早就在的人 封禁。" {
+	if got := f.order(owner, "ban", "", "before"); !strings.Contains(got, "/pardon "+early.ID) {
 		t.Fatal(got)
 	}
-	if got := f.order(owner, "pardon", "@early", ""); !strings.Contains(got, "解除") {
+	if got := f.order(owner, "pardon", "@early", ""); !strings.Contains(got, "Telegram 编号") {
+		t.Fatalf("旧用户名不应直接解除处罚：%s", got)
+	}
+	if got := f.order(owner, "pardon", "telegram:999", ""); !strings.Contains(got, "没有该编号") {
+		t.Fatalf("只能按本群已有记录的编号解除：%s", got)
+	}
+	f.expect("ban telegram:55 0")
+	if got := f.order(owner, "pardon", early.ID, ""); !strings.Contains(got, "解除封禁成功") {
 		t.Fatal(got)
 	}
-	f.expect("ban telegram:55 0", "unban telegram:55 0", "unmute telegram:55 0")
+	f.expect("ban telegram:55 0", "unban telegram:55 0")
 }
 
 func TestFailureIsLogged(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"log"
 	"slices"
 	"strings"
@@ -35,20 +36,25 @@ type Guard struct {
 	looks  chan struct{}
 
 	mu sync.Mutex
+	// policy 把实际处置和规则变更排好顺序；下载和读图不占这个锁。
+	policy    sync.RWMutex
+	policySeq uint64
+	changes   map[string]uint64
+	checks    [64]sync.Mutex
 	// deciding 让同一条记录不会被两个管理员同时处理。
-	deciding sync.Mutex
-	repeats  map[string][]time.Time
-	albums   map[string]time.Time
-	reports  map[string][]time.Time
-	reported map[string]time.Time
-	silent   map[string]time.Time
-	blind    time.Time
+	deciding  sync.Mutex
+	repeats   map[string][]time.Time
+	albums    map[string]time.Time
+	reports   map[string][]time.Time
+	reporting map[string]struct{}
+	silent    map[string]time.Time
+	blind     time.Time
 }
 
 // New 创建群管理。
 func New() *Guard {
-	return &Guard{now: time.Now, ready: make(chan struct{}), looks: make(chan struct{}, 2), repeats: map[string][]time.Time{}, albums: map[string]time.Time{}, reports: map[string][]time.Time{},
-		reported: map[string]time.Time{}, silent: map[string]time.Time{}}
+	return &Guard{now: time.Now, ready: make(chan struct{}), looks: make(chan struct{}, 2), changes: map[string]uint64{}, repeats: map[string][]time.Time{}, albums: map[string]time.Time{}, reports: map[string][]time.Time{},
+		reporting: map[string]struct{}{}, silent: map[string]time.Time{}}
 }
 
 // Plugin 是交给 MofuBot 运行的插件。
@@ -103,8 +109,13 @@ func (g *Guard) message(ctx context.Context, p plugin.MessageParams) (plugin.Mes
 	if m.Direct || m.GroupID == "" || m.Sender.ID == "" || m.Sender.Self || m.Sender.Automated || m.Sender.Manage {
 		return plugin.MessageResult{}, nil
 	}
+	if ok, err := g.moderationRoom(ctx, m.Room, m.GroupID); err != nil || !ok {
+		return plugin.MessageResult{}, err
+	}
 	group := Group{m.Room.SiteID, m.GroupID}
-	set, _, err := g.Settings(ctx, group)
+	g.policy.RLock()
+	defer g.policy.RUnlock()
+	set, own, err := g.Settings(ctx, group)
 	if err != nil || set.Off {
 		return plugin.MessageResult{}, err
 	}
@@ -116,8 +127,9 @@ func (g *Guard) message(ctx context.Context, p plugin.MessageParams) (plugin.Mes
 	if who.Trusted || who.old(set, now) {
 		return plugin.MessageResult{}, nil
 	}
+	version := g.policyVersion(group, own)
 	// 相册的说明只写在一张上，那张删了，其他几张也不留。
-	if m.Album != "" && g.gone(group.person(m.Album), now) {
+	if set.Enforce && m.Album != "" && g.gone(albumKey(m, version), now) {
 		err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: m.Room, Action: plugin.ModerateDelete, MessageIDs: []string{m.ID}})
 		return plugin.MessageResult{Handled: err == nil}, err
 	}
@@ -126,10 +138,10 @@ func (g *Guard) message(ctx context.Context, p plugin.MessageParams) (plugin.Mes
 	in.Repeats = g.repeated(group, m, now)
 	v := rules.Check(set.rules(), in)
 	if v.Ad {
-		return plugin.MessageResult{Handled: g.punish(ctx, set, group, m, v)}, nil
+		return plugin.MessageResult{Handled: g.punish(ctx, set, group, m, v, version)}, nil
 	}
 	if ref := picture(m); ref != "" {
-		err := g.host.Background(ctx, func(ctx context.Context) { g.look(ctx, set, group, m, in, ref) })
+		err := g.host.Background(ctx, func(ctx context.Context) { g.look(ctx, group, m, in, ref, version, set.Enforce) })
 		if err == nil {
 			return plugin.MessageResult{}, g.fine(ctx, set, group, m, now)
 		}
@@ -220,6 +232,24 @@ func (g *Guard) count(in map[string][]time.Time, key string, within time.Duratio
 	return len(in[key])
 }
 
+func (g *Guard) policyVersion(group Group, own bool) uint64 {
+	v := g.changes[group.key()]
+	if !own {
+		v = max(v, g.changes[everywhere])
+	}
+	return v
+}
+
+var checkSeed = maphash.MakeSeed()
+
+func (g *Guard) checkLock(key string) *sync.Mutex {
+	return &g.checks[maphash.String(checkSeed, key)%uint64(len(g.checks))]
+}
+
+func albumKey(m plugin.ChatMessage, version uint64) string {
+	return fmt.Sprintf("%s|%s|%s|%s|%d", m.Room.SiteID, m.Room.RoomID, m.Sender.ID, m.Album, version)
+}
+
 func (g *Guard) gone(key string, now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -258,7 +288,7 @@ func (g *Guard) suspect(ctx context.Context, group Group, m plugin.ChatMessage, 
 }
 
 // punish 处理一条广告，返回消息是不是已经删掉。
-func (g *Guard) punish(ctx context.Context, set Settings, group Group, m plugin.ChatMessage, v rules.Verdict) bool {
+func (g *Guard) punish(ctx context.Context, set Settings, group Group, m plugin.ChatMessage, v rules.Verdict, version uint64) bool {
 	// 消息里的身份来自留了一会儿的名单，查名单出错时也会当作普通人。动手前现查一次，查不到就不动手。
 	list, err := g.host.ChatPeople(ctx, plugin.ChatPeopleParams{Room: m.Room, ID: m.Sender.ID})
 	if err != nil {
@@ -292,9 +322,14 @@ func (g *Guard) punish(ctx context.Context, set Settings, group Group, m plugin.
 		warn("没有写进记录", cases.Put(ctx, g.host, caseID(now), c))
 		return false
 	}
-	deleted := g.remove(ctx, &c, m)
+	deleted := g.remove(ctx, &c, m, version)
 	problem := c.Note
-	if g.apply(ctx, &c); !deleted && c.State == Done {
+	if c.Action == Delete {
+		g.apply(ctx, &c)
+	} else if err := g.overrideCheckLocked(ctx, group, m.Sender.ID, func() error { return g.apply(ctx, &c) }); err != nil {
+		c.State, c.Note = Failed, err.Error()
+	}
+	if !deleted && c.State == Done {
 		c.Note = "消息没有删掉：" + problem
 	}
 	id := caseID(now)
@@ -308,15 +343,9 @@ func (g *Guard) punish(ctx context.Context, set Settings, group Group, m plugin.
 func channel(person string) bool { return strings.Contains(person, ":-") }
 
 // remove 删掉这条消息和同一个相册的其他几张。
-func (g *Guard) remove(ctx context.Context, c *Case, m plugin.ChatMessage) bool {
+func (g *Guard) remove(ctx context.Context, c *Case, m plugin.ChatMessage, version uint64) bool {
 	ids := []string{m.ID}
 	if m.Album != "" {
-		g.mu.Lock()
-		if len(g.albums) > 1000 {
-			clear(g.albums)
-		}
-		g.albums[c.person(m.Album)] = g.now()
-		g.mu.Unlock()
 		if list, err := g.host.ChatMessages(ctx, plugin.ChatMessagesParams{Room: m.Room, Album: m.Album, Sender: m.Sender.ID}); err == nil {
 			for _, v := range list {
 				if v.ID != m.ID {
@@ -328,12 +357,21 @@ func (g *Guard) remove(ctx context.Context, c *Case, m plugin.ChatMessage) bool 
 	err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: m.Room, Action: plugin.ModerateDelete, MessageIDs: ids})
 	if err != nil {
 		c.State, c.Note = Failed, err.Error()
+		return false
 	}
-	return err == nil
+	if m.Album != "" {
+		g.mu.Lock()
+		if len(g.albums) > 1000 {
+			clear(g.albums)
+		}
+		g.albums[albumKey(m, version)] = g.now()
+		g.mu.Unlock()
+	}
+	return true
 }
 
 // apply 执行 c.Action 里对人的处罚，删消息不在这里。
-func (g *Guard) apply(ctx context.Context, c *Case) {
+func (g *Guard) apply(ctx context.Context, c *Case) error {
 	in := plugin.ChatModerateParams{Room: c.Room, Person: c.Person.ID}
 	switch c.Action {
 	case Mute:
@@ -348,39 +386,14 @@ func (g *Guard) apply(ctx context.Context, c *Case) {
 		if c.State == "" {
 			c.State = Done
 		}
-		return
+		return nil
 	}
 	if err := g.host.ChatModerate(ctx, in); err != nil {
 		c.State, c.Note = Failed, err.Error()
-		return
+		return err
 	}
 	c.State, c.Note = Done, ""
-}
-
-// expire 处理到时间还没有点按钮的新人。
-func (g *Guard) expire(ctx context.Context) {
-	now := g.now()
-	var late []plugin.Entry[Pending]
-	err := each(ctx, g, pending, "", func(e plugin.Entry[Pending]) bool {
-		if e.Value.Until <= now.Unix() {
-			late = append(late, e)
-		}
-		return true
-	})
-	if err != nil {
-		return
-	}
-	for _, e := range late {
-		p := e.Value
-		c := Case{Group: p.Group, Room: p.Room, RoomName: p.RoomName, At: now.Unix(), Kind: KindCheck, Person: p.Person, Action: Kick}
-		if p.Keep {
-			c.Action = Hold
-		}
-		g.apply(ctx, &c)
-		warn("没有删掉进群提示", pending.Delete(ctx, g.host, e.Key))
-		g.unsay(ctx, p)
-		warn("没有写进记录", cases.Put(ctx, g.host, caseID(now), c))
-	}
+	return nil
 }
 
 func (g *Guard) unsay(ctx context.Context, p Pending) {
@@ -458,8 +471,14 @@ func (g *Guard) Groups(ctx context.Context) ([]plugin.ChatRoom, error) {
 	seen := map[string]bool{}
 	return slices.DeleteFunc(list, func(r plugin.ChatRoom) bool {
 		key := Group{r.SiteID, r.GroupID}.key()
-		skip := r.Direct || !r.Moderation || seen[key]
+		if !supportsModeration(r) || seen[key] {
+			return true
+		}
 		seen[key] = true
-		return skip
+		return false
 	}), nil
+}
+
+func supportsModeration(r plugin.ChatRoom) bool {
+	return !r.Direct && r.Moderation && r.Platform == "Telegram"
 }

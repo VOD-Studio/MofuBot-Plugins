@@ -34,10 +34,10 @@
     },
     {
       "name": "pardon",
-      "description": "Group admins: reply to a message, or give a @username, to lift a ban or mute",
+      "description": "Group admins: reply to a message, enter @username, or use the Telegram ID from a case to lift a ban or mute",
       "locales": {
-        "ja": "グループ管理者用：返信するか @ユーザー名 を書いて、ミュートと BAN を解除",
-        "zh": "群管理员用：回复一条消息或写 @用户名，解除禁言和封禁"
+        "ja": "グループ管理者用：返信、@ユーザー名、または処分記録の Telegram ID でミュートと BAN を解除",
+        "zh": "群管理员用：回复一条消息、写 @用户名或处罚记录里的 Telegram 编号，解除禁言和封禁"
       }
     }
   ],

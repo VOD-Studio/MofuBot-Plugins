@@ -35,33 +35,76 @@ func picture(m plugin.ChatMessage) string {
 }
 
 // look 看图里的二维码和字，再判断一次。
-func (g *Guard) look(ctx context.Context, set Settings, group Group, m plugin.ChatMessage, in rules.Message, ref string) {
+func (g *Guard) look(ctx context.Context, group Group, m plugin.ChatMessage, in rules.Message, ref string, version uint64, enforce bool) {
 	select {
 	case g.looks <- struct{}{}:
 		defer func() { <-g.looks }()
 	case <-ctx.Done():
 		return
 	}
+	current := func() (Settings, bool) {
+		set, own, err := g.Settings(ctx, group)
+		return set, err == nil && !set.Off && set.Enforce == enforce && g.policyVersion(group, own) == version
+	}
+	g.policy.RLock()
+	_, valid := current()
+	g.policy.RUnlock()
+	if !valid {
+		return
+	}
 	file, err := g.host.ChatMedia(ctx, plugin.ChatMediaParams{Room: m.Room, Ref: ref})
+	var p look.Picture
 	if err == nil {
-		var p look.Picture
-		if p, err = look.Open(file.Path); err == nil {
-			in.QR = p.Codes
-			// 二维码已经够判断的，不用再花钱读字。
-			if !rules.Check(set.rules(), in).Ad {
-				in.Seen = g.read(ctx, set, group, p)
-			}
-		}
+		p, err = look.Open(file.Path)
 	}
 	if err != nil {
-		log.Printf("有张图片没看成：%v", err)
+		warn("有张图片没看成", err)
 	}
-	v := rules.Check(set.rules(), in)
+
+	var text string
+	if err == nil {
+		g.policy.RLock()
+		set, valid := current()
+		g.policy.RUnlock()
+		if !valid {
+			return
+		}
+		in.QR = p.Codes
+		// 二维码已经够判断的，不用再花钱读字。
+		if !rules.Check(set.rules(), in).Ad {
+			text = g.read(ctx, set, group, p)
+		}
+	}
+
+	g.policy.RLock()
+	defer g.policy.RUnlock()
+	set, valid := current()
+	if !valid {
+		return
+	}
+
+	// 等了模型以后消息可能已被改掉、删掉，或者这个人已被管理员放行。
+	list, err := g.host.ChatMessages(ctx, plugin.ChatMessagesParams{Room: m.Room, IDs: []string{m.ID}, Sender: m.Sender.ID, Limit: 1})
+	if err != nil || len(list) == 0 || picture(list[0]) != ref {
+		return
+	}
+	key := group.person(m.Sender.ID)
+	who, found, err := people.Get(ctx, g.host, key)
+	if err != nil || !found || who.Trusted {
+		return
+	}
+	live := list[0]
+	latest := input(live)
+	latest.New, latest.QR, latest.Seen = in.New, p.Codes, text
+	if live.Text == m.Text {
+		latest.Repeats = in.Repeats
+	}
+	v := rules.Check(set.rules(), latest)
 	switch {
 	case v.Ad:
-		g.punish(ctx, set, group, m, v)
+		g.punish(ctx, set, group, live, v, version)
 	case v.Suspect:
-		warn("没有写进记录", g.suspect(ctx, group, m, v))
+		warn("没有写进记录", g.suspect(ctx, group, live, v))
 	}
 }
 

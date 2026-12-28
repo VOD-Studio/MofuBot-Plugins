@@ -273,6 +273,9 @@ func (g *Guard) moment(l tongue, id string, c Case) ui.Moment {
 	if c.Last != "" {
 		about += " · " + l.say("处理的人 ", "handled by ", "対応者 ") + c.Last
 	}
+	if c.liftAction() != "" {
+		about += " · " + l.say("Telegram 编号 ", "Telegram ID ", "Telegram ID ") + c.Person.ID
+	}
 	if c.Text != "" {
 		out.Children = append(out.Children, ui.Text{Text: c.Text, Lines: 4})
 	}
@@ -379,6 +382,10 @@ func points(n int) string {
 
 func (g *Guard) act(ctx context.Context, r plugin.UIRequest) (ui.Reply, error) {
 	l := tongue(r.Lang)
+	// 这是宿主认证的后台入口，SDK 不会给后台管理员一个 Telegram 身份。
+	if r.Viewer.Audience != plugin.ForAdmin {
+		return ui.Reply{Toast: &ui.Toast{Text: l.say("只有后台管理员能操作", "Only control panel admins can do this", "管理画面の管理者のみ操作できます"), Tone: ui.Danger}}, nil
+	}
 	arg := func(key string) string { v, _ := r.Args[key].(string); return v }
 	switch r.Action {
 	case "decide":
