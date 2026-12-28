@@ -43,6 +43,9 @@ type hub struct {
 	// talk 是 issue 下面的评论。
 	talk     map[string][]gh.Issue
 	releases []gh.Release
+	runs     []gh.Run
+	// found 按搜索条件里的词返回数量。
+	found map[string]int
 	*httptest.Server
 }
 
@@ -54,7 +57,7 @@ func newHub(t *testing.T) *hub {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	mux.HandleFunc("GET /repos/o/app", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "permissions": map[string]bool{"push": true}})
+		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
 	})
 	mux.HandleFunc("GET /repos/o/app/contents/.github/ISSUE_TEMPLATE", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, []map[string]any{{"name": "bug_report.yml", "type": "file"}, {"name": "config.yml", "type": "file"}, {"name": "feature_request.yml", "type": "file"}})
@@ -106,7 +109,21 @@ func newHub(t *testing.T) *hub {
 	})
 	mux.HandleFunc("GET /repos/o/app/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) { reply(w, gh.User{Login: "mofu-bot"}) })
-	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, _ *http.Request) { reply(w, map[string]any{"items": []gh.Issue{}}) })
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		for k, n := range h.found {
+			if strings.Contains(r.URL.Query().Get("q"), k) {
+				reply(w, map[string]any{"total_count": n, "items": h.issues[:1]})
+				return
+			}
+		}
+		reply(w, map[string]any{"items": []gh.Issue{}})
+	})
+	mux.HandleFunc("GET /repos/o/app/actions/runs", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("branch") != "dev" {
+			t.Error("看错了分支：" + r.URL.RawQuery)
+		}
+		reply(w, map[string]any{"workflow_runs": h.runs})
+	})
 	mux.HandleFunc("POST /repos/o/app/issues", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -172,7 +189,10 @@ type group struct {
 	shy bool
 }
 
-var room = plugin.RoomRef{SiteID: "s", RoomID: "telegram:-1001"}
+var (
+	room    = plugin.RoomRef{SiteID: "s", RoomID: "telegram:-1001"}
+	private = plugin.RoomRef{SiteID: "s", RoomID: "telegram:1"}
+)
 
 func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any, error) {
 	g.mu.Lock()
@@ -219,7 +239,7 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 	case plugin.MethodHostScheduleSet:
 		return plugin.ScheduleEntry{}, nil
 	case plugin.MethodHostChatRooms:
-		return []plugin.ChatRoom{{RoomRef: room, Name: "用户群", Platform: "telegram"}}, nil
+		return []plugin.ChatRoom{{RoomRef: room, Name: "用户群", Platform: "Telegram"}, {RoomRef: private, Name: "站长", Platform: "Telegram", Direct: true}}, nil
 	case plugin.MethodHostGenerate:
 		var in plugin.HostGenerateParams
 		if err := json.Unmarshal(raw, &in); err != nil {

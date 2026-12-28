@@ -182,6 +182,8 @@ type Repo struct {
 	Private   bool   `json:"private"`
 	Archived  bool   `json:"archived"`
 	HasIssues bool   `json:"has_issues"`
+	// Branch 是默认分支。
+	Branch string `json:"default_branch"`
 	// Permissions 没有令牌时为空。上传图片要 Push，贴标签也要。
 	Permissions struct {
 		Push   bool `json:"push"`
@@ -337,6 +339,12 @@ func (c *Client) Listed(ctx context.Context, repo, state string, page, size int)
 	return slices.DeleteFunc(list, func(v Issue) bool { return v.Pull != nil }), len(list) == size, nil
 }
 
+// Newest 列出最近新建的 issue 和 PR，新的在前。
+func (c *Client) Newest(ctx context.Context, repo string) ([]Issue, error) {
+	var out []Issue
+	return out, c.get(ctx, "/repos/"+repo+"/issues?state=all&sort=created&direction=desc&per_page=50", &out)
+}
+
 // Changed 列出 since 之后有变化的 issue 和 PR，旧的在前，最多 300 个。
 func (c *Client) Changed(ctx context.Context, repo string, since time.Time) ([]Issue, error) {
 	var out []Issue
@@ -384,6 +392,47 @@ func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 	var out []Release
 	err := c.get(ctx, "/repos/"+repo+"/releases?per_page=20", &out)
 	return slices.DeleteFunc(out, func(r Release) bool { return r.Draft || r.Published.IsZero() }), err
+}
+
+// Run 是一次 Actions 运行。
+type Run struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	Title      string    `json:"display_title"`
+	URL        string    `json:"html_url"`
+	Event      string    `json:"event"`
+	Conclusion string    `json:"conclusion"`
+	Updated    time.Time `json:"updated_at"`
+}
+
+// Failed 表示没有通过。取消和跳过的既不算通过，也不算失败。
+func (r Run) Failed() bool {
+	return r.Conclusion == "failure" || r.Conclusion == "timed_out" || r.Conclusion == "startup_failure"
+}
+
+// Runs 列出一个分支上最近结束的运行，新的在前。仓库没有开 Actions 或令牌看不到时为空。
+func (c *Client) Runs(ctx context.Context, repo, branch string) ([]Run, error) {
+	var out struct {
+		Runs []Run `json:"workflow_runs"`
+	}
+	q := url.Values{"branch": {branch}, "status": {"completed"}, "per_page": {"50"}, "exclude_pull_requests": {"true"}}
+	err := c.get(ctx, "/repos/"+repo+"/actions/runs?"+q.Encode(), &out)
+	if errors.Is(err, ErrAccess) {
+		return nil, nil
+	}
+	// 复刻仓库里同名的分支也会列出来，只要推送、定时和手动触发的。
+	return slices.DeleteFunc(out.Runs, func(r Run) bool { return strings.HasPrefix(r.Event, "pull_request") }), err
+}
+
+// Count 按 GitHub 的搜索条件数 issue 和 PR，并返回最前面的几个。
+func (c *Client) Count(ctx context.Context, repo, filter string) (total int, list []Issue, err error) {
+	var out struct {
+		Total int `json:"total_count"`
+		Items []Issue
+	}
+	q := url.Values{"q": {"repo:" + repo + " " + filter}, "per_page": {"5"}}
+	err = c.get(ctx, "/search/issues?"+q.Encode(), &out)
+	return out.Total, out.Items, err
 }
 
 // Me 返回令牌是哪个账号的。

@@ -89,6 +89,8 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 
 **Follow-up**: with the scheduled tasks permission, posted issues are checked every 10 minutes. The person who reported it gets a private message when a maintainer replies, when it is closed or reopened, and when a release follows the fix. If the bot can't message them, they are mentioned in the chat. They can turn this off, and it ends 180 days after posting.
 
+**Notices**: on the Notices page, choose a chat or your private chat with the bot, then turn on releases, new issues, new pull requests, and checks failing or recovering on the default branch. Repositories are checked every 5 minutes and news is combined into one message. A check that keeps failing is reported once, then again when it recovers. A digest of the day before can be sent at an hour you choose, and quiet days are skipped. For checks of private repositories, a fine-grained token also needs read access to Actions.
+
 **What is sent**: masked text and up to four pictures go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media and messages are deleted once posted or dropped, and drafts left alone are deleted after 30 days.
 
 **Limits**: Telegram lets bots download files up to 20 MB. GitHub accepts images up to 10 MB, and videos up to 10 MB or 100 MB on paid plans. Uploads use the same endpoint as [GitHub CLI `--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli). GitHub has not documented it, and uploaded files can't be deleted. GitHub Enterprise Server is not supported.

@@ -1,0 +1,125 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/VOD-Studio/mofubot/sdk/plugin"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
+)
+
+// look 到点看一遍，返回这次发出的消息。
+func (b *bench) look() []plugin.ChatSendParams {
+	b.Helper()
+	n := len(b.group.sent)
+	if err := b.FireSchedule(b.T.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID}); err != nil {
+		b.Fatal(err)
+	}
+	return b.group.sent[n:]
+}
+
+func (b *bench) notify(where plugin.RoomRef, digest string, on ...any) {
+	b.Helper()
+	if out := b.act("notice", nil, map[string]any{"room": issue.Key(where), "repo": "o/app", "on": on, "digest": digest}); len(out.Errors) > 0 {
+		b.Fatal(out.Errors)
+	}
+}
+
+func TestNews(t *testing.T) {
+	b := setup(t)
+	old := b.now.Add(-time.Hour)
+	for i := range b.hub.issues {
+		b.hub.issues[i].Created = old
+	}
+	b.hub.releases = []gh.Release{{Tag: "v1", Published: old, URL: "https://x/v1"}}
+	b.hub.runs = []gh.Run{{Name: "CI", Conclusion: "failure", Updated: old}}
+	b.notify(room, "-1", issue.OnRelease, issue.OnIssue)
+	b.notify(private, "-1", issue.OnIssue, issue.OnPull, issue.OnFailure)
+	if page := b.page("/notices"); !strings.Contains(page, "站长（私聊）") || !strings.Contains(page, "用户群 ← o/app") {
+		t.Error(page)
+	}
+	if got := b.look(); len(got) != 0 {
+		t.Fatalf("加上之前的不该补发：%+v", got)
+	}
+
+	b.now = b.now.Add(10 * time.Minute)
+	at := b.now.Add(-time.Minute)
+	b.hub.issues = append([]gh.Issue{
+		{Number: 12, Title: "加一个主题", URL: "https://x/12", Created: at, User: gh.User{Login: "dev"}, Pull: &struct{}{}},
+		{Number: 11, Title: "从 1.2.3.4 连不上", URL: "https://x/11", Created: at, User: gh.User{Login: "someone"}},
+		{Number: 10, Title: "群里整理的", Body: issue.Mark + "a -->", URL: "https://x/10", Created: at, User: gh.User{Login: "mofu-bot"}},
+	}, b.hub.issues...)
+	b.hub.releases = append([]gh.Release{{Tag: "v2", Published: at, URL: "https://x/v2", Body: "## 修复\n- 断线"}}, b.hub.releases...)
+	b.hub.runs = append([]gh.Run{
+		{Name: "CI", Title: "再改", Conclusion: "failure", Updated: at.Add(time.Second), URL: "https://x/r2"},
+		{Name: "CI", Title: "改坏了", Conclusion: "failure", Updated: at, URL: "https://x/r1"},
+		{Name: "CI", Title: "复刻", Conclusion: "failure", Updated: at, URL: "https://x/r0", Event: "pull_request"},
+	}, b.hub.runs...)
+	got := b.look()
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	text := got[0].Text
+	if got[0].Room != room || !got[0].NoPreview || !strings.Contains(text, "发布了 v2") || !strings.Contains(text, "断线") || !strings.Contains(text, "#11") || strings.Contains(text, "#10") || strings.Contains(text, "#12") || strings.Contains(text, "检查") {
+		t.Error(text)
+	}
+	text = got[1].Text
+	if got[1].Room != private || !strings.Contains(text, "#10") || !strings.Contains(text, "新 PR\n· #12") || !strings.Contains(text, "CI 失败了：改坏了") || strings.Contains(text, "再改") || strings.Contains(text, "复刻") || strings.Contains(text, "v2") {
+		t.Error(text)
+	}
+	if got = b.look(); len(got) != 0 {
+		t.Fatalf("说过的又说了一遍：%+v", got)
+	}
+
+	b.now = b.now.Add(10 * time.Minute)
+	b.hub.runs = append([]gh.Run{{Name: "CI", Title: "修好", Conclusion: "success", Updated: b.now, URL: "https://x/r3"}}, b.hub.runs...)
+	if got = b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "CI 恢复了：修好") {
+		t.Fatalf("%+v", got)
+	}
+
+	b.act("unnotice", map[string]any{"key": issue.Key(private) + "|o/app"}, nil)
+	b.now = b.now.Add(10 * time.Minute)
+	b.hub.runs = append([]gh.Run{{Name: "CI", Conclusion: "failure", Updated: b.now}}, b.hub.runs...)
+	if got = b.look(); len(got) != 0 {
+		t.Errorf("去掉以后还在发：%+v", got)
+	}
+	if out := b.act("notice", nil, map[string]any{"room": issue.Key(room), "repo": "o/app", "digest": "-1"}); out.Errors["on"] == "" {
+		t.Error("什么都不选不该保存")
+	}
+}
+
+func TestDigest(t *testing.T) {
+	b := setup(t) // 上海 14:20
+	b.notify(room, "9")
+	if got := b.look(); len(got) != 0 {
+		t.Fatalf("今天的点已经过了：%+v", got)
+	}
+	b.hub.found = map[string]int{"is:issue created:2026-12-28T00:00:00+08:00..2026-12-28T23:59:59+08:00": 7, "is:issue is:open": 30}
+	zone := time.FixedZone("", 8*3600)
+	b.now = time.Date(2026, 12, 29, 8, 50, 0, 0, zone)
+	if got := b.look(); len(got) != 0 {
+		t.Fatalf("还没到点：%+v", got)
+	}
+	b.now = time.Date(2026, 12, 29, 9, 3, 0, 0, zone)
+	got := b.look()
+	if len(got) != 1 || !strings.Contains(got[0].Text, "12 月 28 日 简报") || !strings.Contains(got[0].Text, "新 issue 7 个") || !strings.Contains(got[0].Text, "30 个 issue 开放中") {
+		t.Fatalf("%+v", got)
+	}
+	if got = b.look(); len(got) != 0 {
+		t.Fatalf("一天发了两次：%+v", got)
+	}
+	// 没有动静的那天不发，停机错过的也不补。
+	b.now = time.Date(2026, 12, 30, 9, 3, 0, 0, zone)
+	if got = b.look(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	b.hub.found = map[string]int{"is:issue created:": 1}
+	b.now = time.Date(2026, 12, 31, 15, 0, 0, 0, zone)
+	if got = b.look(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

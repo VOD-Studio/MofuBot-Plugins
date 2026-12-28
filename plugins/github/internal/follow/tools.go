@@ -89,14 +89,14 @@ func (f *Follow) read(ctx context.Context, raw json.RawMessage, s plugin.Scope) 
 		return plugin.Result{}, errors.New(reason(err))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d %s（%s）%s\n\n%s", i.Number, i.Title, state(i), i.URL, plain(i.Body, 3000))
+	fmt.Fprintf(&b, "#%d %s（%s）%s\n\n%s", i.Number, i.Title, state(i), i.URL, issue.Plain(i.Body, 3000))
 	if i.Comments > 0 {
 		list, err := f.Desk.GitHub.Comments(ctx, repo, in.Number, i.Created)
 		if err != nil {
 			return plugin.Result{}, errors.New(reason(err))
 		}
 		for _, c := range list[max(len(list)-5, 0):] {
-			fmt.Fprintf(&b, "\n\n%s 在 %s 说：%s", c.User.Login, c.Created.Format("2006-01-02"), plain(c.Body, 800))
+			fmt.Fprintf(&b, "\n\n%s 在 %s 说：%s", c.User.Login, c.Created.Format("2006-01-02"), issue.Plain(c.Body, 800))
 		}
 	}
 	return say(b.String())

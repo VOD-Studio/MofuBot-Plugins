@@ -245,7 +245,10 @@ func (d *Desk) submit(ctx context.Context, id string, again bool) error {
 // forget 去掉已经用不上的原话，只留下标题和有关的人。
 func (v *Draft) forget() { v.Lines, v.Files, v.Media, v.Values, v.Similar = nil, nil, nil, nil, nil }
 
-func mark(id string) string { return "<!-- mofubot-issue: " + id + " -->" }
+// Mark 开头的注释说明 issue 是这里提交的。
+const Mark = "<!-- mofubot-issue: "
+
+func mark(id string) string { return Mark + id + " -->" }
 
 // landed 找上次提交有没有写进去。
 func (d *Desk) landed(ctx context.Context, v Draft) (gh.Issue, error) {
@@ -359,8 +362,7 @@ func (d *Desk) sweep(id string, stay map[string]bool) {
 	}
 }
 
-// Rooms 列出能用的群。
+// Rooms 列出机器人在的群和私聊。
 func (d *Desk) Rooms(ctx context.Context) ([]plugin.ChatRoom, error) {
-	list, err := d.host.ChatRooms(ctx, plugin.ChatRoomsParams{})
-	return slices.DeleteFunc(list, func(r plugin.ChatRoom) bool { return r.Direct }), err
+	return d.host.ChatRooms(ctx, plugin.ChatRoomsParams{})
 }
