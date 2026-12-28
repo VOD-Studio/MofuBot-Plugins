@@ -81,14 +81,20 @@ type Library struct {
 	mu   sync.Mutex
 	have map[string]*Index
 	// busy 是正在读的仓库，读完时关闭。failed 是上次没有读成的原因。
-	busy   map[string]chan struct{}
+	busy   map[string]*reading
 	failed map[string]error
+}
+
+// reading 是正在读的一次，关掉或去掉仓库时取消。
+type reading struct {
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
 // Init 在插件启动时调用。
 func (l *Library) Init(h *plugin.Host, dir string) error {
 	l.host, l.dir = h, filepath.Join(dir, "docs")
-	l.have, l.busy, l.failed = map[string]*Index{}, map[string]chan struct{}{}, map[string]error{}
+	l.have, l.busy, l.failed = map[string]*Index{}, map[string]*reading{}, map[string]error{}
 	return os.MkdirAll(l.dir, 0o700)
 }
 
@@ -116,10 +122,14 @@ func (l *Library) Index(repo string) (*Index, error) {
 	return &v, l.failed[repo]
 }
 
-// Forget 删掉一个仓库的文档。
+// Forget 删掉一个仓库的文档，正在读的也不要了。
 func (l *Library) Forget(repo string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if r := l.busy[repo]; r != nil {
+		r.cancel()
+		delete(l.busy, repo)
+	}
 	delete(l.have, repo)
 	delete(l.failed, repo)
 	_ = os.Remove(l.file(repo))
@@ -136,33 +146,43 @@ func (l *Library) Reading(repo string) bool {
 func (l *Library) Read(ctx context.Context, repo string) <-chan struct{} {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if done := l.busy[repo]; done != nil {
-		return done
+	if r := l.busy[repo]; r != nil {
+		return r.done
 	}
-	done := make(chan struct{})
-	l.busy[repo] = done
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+	me := &reading{make(chan struct{}), cancel}
+	l.busy[repo] = me
 	l.work.Go(func() {
 		defer cancel()
 		old, _ := l.Index(repo)
 		v, err := l.read(ctx, repo, old)
-		if err == nil {
-			err = l.save(repo, v)
+		if l.keep(repo, me, v, err) {
+			_, _ = l.host.Push(ctx, plugin.UIPushParams{UI: issue.Screen, Reload: true})
 		}
-		l.mu.Lock()
-		if err != nil {
-			slog.Warn("没有读完仓库的文档", "repo", repo, "error", err)
-			l.failed[repo] = err
-		} else {
-			l.have[repo] = v
-			delete(l.failed, repo)
-		}
-		delete(l.busy, repo)
-		close(done)
-		l.mu.Unlock()
-		_, _ = l.host.Push(ctx, plugin.UIPushParams{UI: issue.Screen, Reload: true})
 	})
-	return done
+	return me.done
+}
+
+// keep 存下读好的文档，读到一半时关掉了的不要，返回假。
+func (l *Library) keep(repo string, me *reading, v *Index, err error) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	defer close(me.done)
+	if l.busy[repo] != me {
+		return false
+	}
+	delete(l.busy, repo)
+	if err == nil {
+		err = l.save(repo, v)
+	}
+	if err != nil {
+		slog.Warn("没有读完仓库的文档", "repo", repo, "error", err)
+		l.failed[repo] = err
+		return true
+	}
+	l.have[repo] = v
+	delete(l.failed, repo)
+	return true
 }
 
 func (l *Library) save(repo string, v *Index) error {
@@ -199,13 +219,13 @@ func (l *Library) ready(ctx context.Context, repo string) (*Index, error) {
 	return v, err
 }
 
-// Open 表示可以用这个仓库的文档回答。私有仓库要管理员打开。
+// Open 表示可以用这个仓库的文档回答。私有仓库要管理员打开。每次都现查，刚改成私有的马上就不能再问。
 func (l *Library) Open(ctx context.Context, set issue.Settings, repo string) (bool, error) {
 	if on, ok := set.Answers[repo]; ok {
 		return on, nil
 	}
-	info, err := l.Desk.Repo(ctx, repo, false)
-	return !info.Private, err
+	info, err := l.Desk.GitHub.Repo(ctx, repo)
+	return err == nil && !info.Private, err
 }
 
 func (l *Library) read(ctx context.Context, repo string, old *Index) (*Index, error) {

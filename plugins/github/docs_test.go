@@ -141,3 +141,29 @@ func TestPrivateDocsAreOff(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// 刚改成私有的仓库，读过的文档也不能再问；读到一半时关掉，读完也不能存回来。
+func TestDocsStopAtOnce(t *testing.T) {
+	b := library(t)
+	if got := b.command(said(50, "张三三", "/docs 导入订阅")); !strings.Contains(got, "usage.md") {
+		t.Fatal(got)
+	}
+	b.hub.private = true
+	if got := b.command(said(50, "张三三", "/docs 导入订阅")); got != "管理员没有打开文档问答。" {
+		t.Error(got)
+	}
+
+	b.hub.private = false
+	b.hub.files["README.md"] += "改过"
+	b.hub.hold = make(chan struct{})
+	b.docs.Read(t.Context(), "o/app")
+	for b.hub.downloads() < 3 {
+		time.Sleep(time.Millisecond)
+	}
+	b.docs.Forget("o/app")
+	close(b.hub.hold)
+	b.docs.Wait()
+	if v, err := b.docs.Index("o/app"); v != nil || err != nil {
+		t.Errorf("关掉以后又存回来了：%v %v", v, err)
+	}
+}
