@@ -341,10 +341,24 @@ func (c *Client) Listed(ctx context.Context, repo, state string, page, size int)
 	return slices.DeleteFunc(list, func(v Issue) bool { return v.Pull != nil }), len(list) == size, nil
 }
 
-// Newest 列出最近新建的 issue 和 PR，新的在前。
-func (c *Client) Newest(ctx context.Context, repo string) ([]Issue, error) {
-	var out []Issue
-	return out, c.get(ctx, "/repos/"+repo+"/issues?state=all&sort=created&direction=desc&per_page=50", &out)
+// Newest 列出 after 以后新建的 issue 和 PR，新的在前，最多 1000 个。
+func (c *Client) Newest(ctx context.Context, repo string, after time.Time) (out []Issue, err error) {
+	for page := 1; page <= 10; page++ {
+		var list []Issue
+		if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=all&sort=created&direction=desc&per_page=100&page=%d", repo, page), &list); err != nil {
+			return nil, err
+		}
+		for _, v := range list {
+			if !v.Created.After(after) {
+				return out, nil
+			}
+			out = append(out, v)
+		}
+		if len(list) < 100 {
+			break
+		}
+	}
+	return out, nil
 }
 
 // Changed 列出 since 之后有变化的 issue 和 PR，旧的在前，一次最多 300 个。more 表示后面还有。

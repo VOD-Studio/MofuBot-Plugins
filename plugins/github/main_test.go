@@ -96,6 +96,10 @@ func newHub(t *testing.T) *hub {
 			reply(w, list[min(len(list), (page-1)*100):min(len(list), page*100)])
 			return
 		}
+		if page, _ := strconv.Atoi(r.URL.Query().Get("page")); page > 0 {
+			reply(w, h.issues[min(len(h.issues), (page-1)*100):min(len(h.issues), page*100)])
+			return
+		}
 		reply(w, h.issues)
 	})
 	mux.HandleFunc("GET /repos/o/app/issues/{n}", func(w http.ResponseWriter, r *http.Request) {

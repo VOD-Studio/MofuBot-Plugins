@@ -87,6 +87,25 @@ func TestNews(t *testing.T) {
 	if got = b.look(); len(got) != 0 {
 		t.Errorf("去掉以后还在发：%+v", got)
 	}
+
+	// 全去掉以后再加上，中间的不补发。
+	b.act("unnotice", map[string]any{"key": issue.Key(room) + "|o/app"}, nil)
+	b.look()
+	b.now = b.now.Add(10 * time.Minute)
+	b.hub.issues = append([]gh.Issue{{Number: 13, Title: "没人看的时候", Created: b.now}}, b.hub.issues...)
+	b.now = b.now.Add(10 * time.Minute)
+	b.notify(room, "-1", issue.OnIssue)
+	if got = b.look(); len(got) != 0 {
+		t.Errorf("补发了没人要的时候的：%+v", got)
+	}
+	// 停机时攒了很多，一个也不漏。
+	b.now = b.now.Add(time.Hour)
+	for n := range 130 {
+		b.hub.issues = append([]gh.Issue{{Number: 100 + n, Title: "新的", Created: b.now.Add(time.Duration(n) * time.Second)}}, b.hub.issues...)
+	}
+	if got = b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "还有 125 个") {
+		t.Errorf("%+v", got)
+	}
 	if out := b.act("notice", nil, map[string]any{"room": issue.Key(room), "repo": "o/app", "digest": "-1"}); out.Errors["on"] == "" {
 		t.Error("什么都不选不该保存")
 	}
@@ -120,6 +139,20 @@ func TestDigest(t *testing.T) {
 	b.hub.found = map[string]int{"is:issue created:": 1}
 	b.now = time.Date(2026, 12, 31, 15, 0, 0, 0, zone)
 	if got = b.look(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+
+	// 晚上发的也一样：错过一天以后，第二天到点发的是前一天的，过了午夜不补。
+	b.notify(room, "21")
+	b.hub.found = map[string]int{"is:issue created:2027-01-03": 1}
+	b.now = time.Date(2027, 1, 2, 21, 5, 0, 0, zone)
+	b.look()
+	b.now = time.Date(2027, 1, 4, 0, 30, 0, 0, zone)
+	if got = b.look(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	b.now = time.Date(2027, 1, 4, 22, 0, 0, 0, zone)
+	if got = b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "1 月 3 日 简报") {
 		t.Fatalf("%+v", got)
 	}
 }
