@@ -46,7 +46,7 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 	if b.Notice.Arrange(ctx) != nil {
 		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: l.unscheduled()}}})
 	}
-	var rows []ui.ListItem
+	rows := make([]ui.ListItem, 0, len(set.Notices))
 	actions := map[string]bool{}
 	for _, v := range set.Notices {
 		var what []string
@@ -103,8 +103,10 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 		ui.Field{Key: "room", Kind: "select", Label: l.t("发到", "Send to", "送り先"), Options: places, Value: places[0].Value, Required: true},
 		ui.Field{Key: "repo", Kind: "select", Label: l.t("仓库", "Repository", "リポジトリ"), Options: repos, Value: repos[0].Value, Required: true},
 		ui.Field{Key: "on", Kind: "multi", Label: l.t("什么时候发", "When", "いつ送るか"), Options: events, Value: []string{issue.OnRelease}},
-		ui.Field{Key: "digest", Kind: "select", Label: l.t("每天的简报", "Daily digest", "毎日のまとめ"), Options: hours, Value: "-1", Required: true,
-			Help: l.t("说前一天新开、解决的 issue，新开、合并的 PR 和发布的版本。没有动静的那天不发。", "Issues opened and resolved, pull requests opened and merged, and releases of the day before. Quiet days are skipped.", "前日に作成、解決された issue、作成、マージされた PR、リリースをまとめます。動きのない日は送りません。")},
+		ui.Field{
+			Key: "digest", Kind: "select", Label: l.t("每天的简报", "Daily digest", "毎日のまとめ"), Options: hours, Value: "-1", Required: true,
+			Help: l.t("说前一天新开、解决的 issue，新开、合并的 PR 和发布的版本。没有动静的那天不发。", "Issues opened and resolved, pull requests opened and merged, and releases of the day before. Quiet days are skipped.", "前日に作成、解決された issue、作成、マージされた PR、リリースをまとめます。動きのない日は送りません。"),
+		},
 		ui.Button{ID: "notice-save", Label: l.t("保存", "Save", "保存"), Look: "primary", Action: ui.Action{Do: "notice", Form: "notice"}},
 	}}), nil
 }
