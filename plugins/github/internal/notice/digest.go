@@ -102,7 +102,8 @@ func (n *Notice) digest(ctx context.Context, repo string, from, to time.Time) (s
 	var tags []string
 	for _, r := range releases {
 		if !r.Published.Before(from) && r.Published.Before(to) {
-			tags = append(tags, r.Tag)
+			tag, _ := r.ForChat(repo)
+			tags = append(tags, tag)
 		}
 	}
 	if len(tags) > 0 {

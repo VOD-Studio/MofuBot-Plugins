@@ -34,7 +34,8 @@ func shipped(list []gh.Release, repo string, number int, closed, now time.Time) 
 	if first == nil {
 		return ""
 	}
-	return fmt.Sprintf("%s 的发行说明明确提到修复这个问题：%s", first.Tag, first.URL)
+	tag, link := first.ForChat(repo)
+	return fmt.Sprintf("%s 的发行说明明确提到修复这个问题：%s", tag, link)
 }
 
 func notesFix(body, repo, number string) bool {
