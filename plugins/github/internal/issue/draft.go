@@ -114,6 +114,7 @@ type Media struct {
 
 // File 是群友发的日志这类文本文件，内容已经遮过。
 type File struct {
+	Line string `json:"line"`
 	By   int    `json:"by"`
 	Name string `json:"name"`
 	Text string `json:"text"`
