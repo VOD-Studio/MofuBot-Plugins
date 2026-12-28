@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/redact"
 )
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
@@ -398,6 +399,16 @@ type Release struct {
 	Draft      bool      `json:"draft"`
 	Prerelease bool      `json:"prerelease"`
 	Published  time.Time `json:"published_at"`
+}
+
+var fourPartVersion = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+){3}$`)
+
+// ForChat 保留完整的四段版本号。网址也包含标签，命中隐私规则时改发仓库的发布列表。
+func (r Release) ForChat(repo string) (tag, link string) {
+	if !fourPartVersion.MatchString(r.Tag) && redact.Text(r.Tag) != r.Tag {
+		return "［已隐藏标签］", "https://github.com/" + repo + "/releases"
+	}
+	return r.Tag, r.URL
 }
 
 // Releases 列出最近发布的版本，新的在前，不含草稿。
