@@ -55,8 +55,10 @@ type Settings struct {
 	Silent bool `json:"silent,omitempty"`
 	// Notices 是往哪里发仓库的动态。
 	Notices []Notice `json:"notices,omitempty"`
-	// Answers 是哪些仓库的文档可以拿来回答，没有写的看仓库是不是公开。
+	// Answers 只保留关闭状态。旧版的 true 不授权读取私有仓库。
 	Answers map[string]bool `json:"answers,omitempty"`
+	// PrivateAnswers 按仓库、群保存明确授予的 GitHub 仓库 ID。
+	PrivateAnswers map[string]map[string]int64 `json:"private_answers,omitempty"`
 }
 
 // 可以通知的动态。

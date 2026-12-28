@@ -47,14 +47,24 @@ func (l *Library) Tool() plugin.Tool {
 			if err := json.Unmarshal(raw, &in); err != nil || strings.TrimSpace(in.Query) == "" {
 				return plugin.Result{}, errors.New("参数不正确")
 			}
-			list, latest, err := l.search(ctx, s, issue.Clip(in.Query, 300), 5)
+			ctx, q, err := l.authorize(ctx, s)
 			if err != nil {
 				return plugin.Result{}, err
 			}
-			if len(list) == 0 {
-				return plugin.Result{Text: strings.TrimSpace("文档里没有找到相关的内容。\n\n" + material(latest))}, nil
+			defer l.end(q)
+			available, err := l.available(ctx, q)
+			if err != nil {
+				return plugin.Result{}, err
 			}
-			return plugin.Result{Text: material(append(list, latest...))}, nil
+			list, latest := search(available, issue.Clip(in.Query, 300), 5)
+			text := material(append(list, latest...))
+			if len(list) == 0 {
+				text = strings.TrimSpace("文档里没有找到相关的内容。\n\n" + text)
+			}
+			if ctx.Err() != nil {
+				return plugin.Result{}, errDocsOff
+			}
+			return plugin.Result{Text: text}, nil
 		},
 	}
 }
@@ -67,55 +77,51 @@ func material(list []hit) string {
 	return strings.TrimSpace(b.String())
 }
 
-// search 在这个群的全部仓库里找，latest 说明各仓库最新的版本，不管有没有找到。
-func (l *Library) search(ctx context.Context, s plugin.Scope, query string, n int) (list, latest []hit, err error) {
-	set, err := l.Desk.Settings(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	repos := set.Rooms[issue.Key(plugin.RoomRef{SiteID: s.SiteID, RoomID: s.RoomID})]
-	if !s.Room || len(repos) == 0 {
-		return nil, nil, errors.New("这里没有对应的 GitHub 仓库")
-	}
-	read := 0
+type indexed struct {
+	source
+	index *Index
+}
+
+func (l *Library) available(ctx context.Context, q *question) ([]indexed, error) {
+	var out []indexed
 	var why error
-	for _, repo := range repos {
-		on, err := l.Open(ctx, set, repo)
+	for _, s := range q.sources {
+		v, err := l.ready(ctx, s)
 		if err != nil {
 			why = err
 			continue
 		}
-		if !on {
-			continue
+		out = append(out, indexed{s, v})
+	}
+	switch {
+	case ctx.Err() != nil:
+		return nil, errDocsOff
+	case len(out) > 0:
+		return out, nil
+	default:
+		return nil, errors.New(reason(why))
+	}
+}
+
+// search 在已授权的索引里找，latest 不管命中与否都说明各仓库最新的版本。
+func search(indexes []indexed, query string, n int) (list, latest []hit) {
+	for _, s := range indexes {
+		if v := s.index.Latest; v != nil {
+			latest = append(latest, hit{Passage: *v})
 		}
-		v, err := l.ready(ctx, repo)
-		if err != nil {
-			why = err
-			continue
-		}
-		read++
-		if v.Latest != nil {
-			latest = append(latest, hit{Passage: *v.Latest})
-		}
-		found := v.shelf.find(query, n)
-		if len(repos) > 1 {
+		found := s.index.shelf.find(query, n)
+		if len(indexes) > 1 {
 			for i := range found {
-				found[i].Title = repo + " " + found[i].Title
+				found[i].Title = s.repo + " " + found[i].Title
 			}
 		}
 		list = append(list, found...)
 	}
-	switch {
-	case read > 0:
-		return best(list, n), latest, nil
-	case why != nil:
-		return nil, nil, errors.New(reason(why))
-	}
-	return nil, nil, errors.New("管理员没有打开文档问答")
+	return best(list, n), latest
 }
 
 func reason(err error) string {
-	for _, e := range []error{ErrReading, gh.ErrToken, gh.ErrLimit, gh.ErrOffline} {
+	for _, e := range []error{errDocsOff, ErrReading, gh.ErrToken, gh.ErrLimit, gh.ErrOffline, gh.ErrAccess} {
 		if errors.Is(err, e) {
 			return e.Error()
 		}
@@ -139,21 +145,39 @@ func (l *Library) Command(ctx context.Context, args string, s plugin.Scope) (plu
 	if question == "" {
 		return say(Usage)
 	}
+	ctx, q, err := l.authorize(ctx, s)
+	if err != nil {
+		return say(err.Error() + "。")
+	}
+	defer l.end(q)
+	available, err := l.available(ctx, q)
+	if err != nil {
+		return say(err.Error() + "。")
+	}
 	question = issue.Clip(redact.Text(question), 500)
+	if ctx.Err() != nil {
+		return say(errDocsOff.Error() + "。")
+	}
 	more, err := l.host.Generate(ctx, plugin.HostGenerateParams{SiteID: s.SiteID, System: keywords, Prompt: "问题：" + question})
 	if err != nil {
 		more = "" // 没有给模型权限时直接用原话找
 	}
-	list, latest, err := l.search(ctx, s, question+" "+issue.Clip(more, 300), 8)
-	if err != nil {
+	if err = l.verify(ctx, available); err != nil {
 		return say(err.Error() + "。")
 	}
+	list, latest := search(available, question+" "+issue.Clip(more, 300), 8)
 	all := slices.Concat(list, latest)
 	if len(all) == 0 {
 		return say("文档里没有写。")
 	}
-	text, err := l.host.Generate(ctx, plugin.HostGenerateParams{SiteID: s.SiteID, System: system,
-		Prompt: "资料：\n" + material(all) + "\n\n问题：" + question})
+	prompt := "资料：\n" + material(all) + "\n\n问题：" + question
+	if ctx.Err() != nil {
+		return say(errDocsOff.Error() + "。")
+	}
+	text, err := l.host.Generate(ctx, plugin.HostGenerateParams{SiteID: s.SiteID, System: system, Prompt: prompt})
+	if ctx.Err() != nil {
+		return say(errDocsOff.Error() + "。")
+	}
 	if err != nil {
 		slog.Warn("模型没有回答", "error", err)
 		return say(near("没有能用的模型，这几处可能有关：", question, list, latest))

@@ -53,6 +53,7 @@ type Page struct {
 
 // Index 是一个仓库的全部文档。
 type Index struct {
+	version
 	At    time.Time `json:"at"`
 	Pages []Page    `json:"pages"`
 	// Latest 是最新的正式版本，用来回答“最新版是多少”。
@@ -83,10 +84,13 @@ type Library struct {
 	// busy 是正在读的仓库，读完时关闭。failed 是上次没有读成的原因。
 	busy   map[string]*reading
 	failed map[string]error
+	seen   map[string]version
+	active map[*question]struct{}
 }
 
-// reading 是正在读的一次，关掉或去掉仓库时取消。
+// reading 是正在读的一次，撤销用来读取的权限时取消。
 type reading struct {
+	source
 	done   chan struct{}
 	cancel context.CancelFunc
 }
@@ -95,6 +99,7 @@ type reading struct {
 func (l *Library) Init(h *plugin.Host, dir string) error {
 	l.host, l.dir = h, filepath.Join(dir, "docs")
 	l.have, l.busy, l.failed = map[string]*Index{}, map[string]*reading{}, map[string]error{}
+	l.seen, l.active = map[string]version{}, map[*question]struct{}{}
 	return os.MkdirAll(l.dir, 0o700)
 }
 
@@ -105,57 +110,67 @@ func (l *Library) file(repo string) string {
 	return filepath.Join(l.dir, strings.ReplaceAll(strings.ToLower(repo), "/", "~")+".json")
 }
 
-// Index 返回已经读好的文档，没有时为空。
-func (l *Library) Index(repo string) (*Index, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// index 只载入有明确来源、仍能用的文档。调用方持有 l.mu。
+func (l *Library) index(repo string, allowed func(version) bool) *Index {
 	if v := l.have[repo]; v != nil {
-		return v, l.failed[repo]
+		if allowed(v.version) {
+			return v
+		}
+		return nil
 	}
 	raw, err := os.ReadFile(l.file(repo))
 	var v Index
-	if err != nil || json.Unmarshal(raw, &v) != nil {
-		return nil, l.failed[repo]
+	if err != nil || json.Unmarshal(raw, &v) != nil || v.ID == 0 || !allowed(v.version) {
+		return nil
 	}
 	v.shelf = arrange(v.Pages)
 	l.have[repo] = &v
-	return &v, l.failed[repo]
+	return &v
 }
 
-// Forget 删掉一个仓库的文档，正在读的也不要了。
-func (l *Library) Forget(repo string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *Library) stopLocked(repo string) {
 	if r := l.busy[repo]; r != nil {
 		r.cancel()
 		delete(l.busy, repo)
 	}
+}
+
+func (l *Library) forgetLocked(repo string) {
+	l.stopLocked(repo)
 	delete(l.have, repo)
 	delete(l.failed, repo)
 	_ = os.Remove(l.file(repo))
 }
 
-// Reading 表示正在读。
-func (l *Library) Reading(repo string) bool {
+// Status 只展示本地索引状态，不探测 GitHub。
+func (l *Library) Status(ctx context.Context, repo string) (*Index, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.busy[repo] != nil
+	set, err := l.Desk.Settings(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if !enabled(set, repo) {
+		return nil, false, nil
+	}
+	v := l.index(repo, func(v version) bool {
+		return (l.seen[repo] == version{} || l.seen[repo] == v) && allowedRoom(set, repo, v) != ""
+	})
+	return v, l.busy[repo] != nil, l.failed[repo]
 }
 
-// Read 在后台读一遍仓库，已经在读时等同一次。
-func (l *Library) Read(ctx context.Context, repo string) <-chan struct{} {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// startLocked 启动一次已授权的读取，问答超时不会中断它，撤权会。
+func (l *Library) startLocked(ctx context.Context, src source, old *Index) <-chan struct{} {
+	repo := src.repo
 	if r := l.busy[repo]; r != nil {
 		return r.done
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
-	me := &reading{make(chan struct{}), cancel}
+	me := &reading{source: src, done: make(chan struct{}), cancel: cancel}
 	l.busy[repo] = me
 	l.work.Go(func() {
 		defer cancel()
-		old, _ := l.Index(repo)
-		v, err := l.read(ctx, repo, old)
+		v, err := l.read(ctx, src, old)
 		if l.keep(repo, me, v, err) {
 			_, _ = l.host.Push(ctx, plugin.UIPushParams{UI: issue.Screen, Reload: true})
 		}
@@ -197,43 +212,47 @@ func (l *Library) save(repo string, v *Index) error {
 }
 
 // ready 返回能检索的文档。旧了就在后台更新，这次先用旧的。
-func (l *Library) ready(ctx context.Context, repo string) (*Index, error) {
-	v, _ := l.Index(repo)
+func (l *Library) ready(ctx context.Context, src source) (*Index, error) {
+	repo := src.repo
+	match := func(v version) bool { return v == src.version() }
+	l.mu.Lock()
+	if ctx.Err() != nil {
+		l.mu.Unlock()
+		return nil, ctx.Err()
+	}
+	v := l.index(repo, match)
 	if v != nil {
 		if l.Desk.Now().Sub(v.At) > fresh {
-			l.Read(ctx, repo)
+			l.startLocked(ctx, src, v)
 		}
+		l.mu.Unlock()
 		return v, nil
 	}
+	done := l.startLocked(ctx, src, nil)
+	l.mu.Unlock()
+
 	select {
-	case <-l.Read(ctx, repo):
+	case <-done:
 	case <-time.After(patience):
 		return nil, ErrReading
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	v, err := l.Index(repo)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	v, err := l.index(repo, match), l.failed[repo]
 	if v == nil && err == nil {
 		err = ErrReading
 	}
 	return v, err
 }
 
-// Open 表示可以用这个仓库的文档回答。私有仓库要管理员打开。每次都现查，刚改成私有的马上就不能再问。
-func (l *Library) Open(ctx context.Context, set issue.Settings, repo string) (bool, error) {
-	if on, ok := set.Answers[repo]; ok {
-		return on, nil
-	}
-	info, err := l.Desk.GitHub.Repo(ctx, repo)
-	return err == nil && !info.Private, err
-}
-
-func (l *Library) read(ctx context.Context, repo string, old *Index) (*Index, error) {
-	info, err := l.Desk.Repo(ctx, repo, true)
-	if err != nil {
-		return nil, err
-	}
-	out := &Index{At: l.Desk.Now()}
+func (l *Library) read(ctx context.Context, src source, old *Index) (*Index, error) {
+	repo, info := src.repo, src.info
+	out := &Index{version: src.version(), At: l.Desk.Now()}
 	files, err := l.Desk.GitHub.Files(ctx, repo, info.Branch)
 	if err != nil {
 		return nil, err
@@ -252,13 +271,18 @@ func (l *Library) read(ctx context.Context, repo string, old *Index) (*Index, er
 	errs := make([]error, len(files))
 	var group sync.WaitGroup
 	slots := make(chan struct{}, 6)
+filesLoop:
 	for i, f := range files {
 		pages[i] = Page{Kind: File, Title: f.Path, URL: base + (&url.URL{Path: f.Path}).EscapedPath(), SHA: f.SHA}
 		if text, ok := known[f.SHA]; ok {
 			pages[i].Text = text
 			continue
 		}
-		slots <- struct{}{}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			break filesLoop
+		}
 		group.Go(func() {
 			defer func() { <-slots }()
 			raw, err := l.Desk.GitHub.Blob(ctx, repo, f.SHA)
@@ -266,6 +290,9 @@ func (l *Library) read(ctx context.Context, repo string, old *Index) (*Index, er
 		})
 	}
 	group.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -287,6 +314,18 @@ func (l *Library) read(ctx context.Context, repo string, old *Index) (*Index, er
 			out.Latest = &Passage{Title: "最新版本", URL: r.URL, Text: repo + " 最新的正式版本是 " + r.Tag + "，" + day + " 发布。"}
 		}
 		out.Pages = append(out.Pages, Page{Kind: Release, Title: "发布说明 " + r.Tag + "（" + day + "）", URL: r.URL, Text: r.Body})
+	}
+	current, err := l.metadata(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	if ctx.Err() == nil {
+		l.observeLocked(current)
+	}
+	l.mu.Unlock()
+	if current.version() != src.version() {
+		return nil, errDocsOff
 	}
 	out.shelf = arrange(out.Pages)
 	return out, nil

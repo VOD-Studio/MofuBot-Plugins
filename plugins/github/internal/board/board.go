@@ -689,7 +689,7 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 		})
 	case "remove":
 		repo, _ := r.Args["repo"].(string)
-		return done, b.Desk.Change(ctx, func(s *issue.Settings) error {
+		return done, b.Docs.Change(ctx, func(s *issue.Settings) error {
 			s.Repos = slices.DeleteFunc(s.Repos, func(v string) bool { return v == repo })
 			for k, v := range s.Rooms {
 				if v = slices.DeleteFunc(v, func(v string) bool { return v == repo }); len(v) == 0 {
@@ -700,11 +700,10 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 			}
 			s.Notices = slices.DeleteFunc(s.Notices, func(v issue.Notice) bool { return v.Repo == repo })
 			delete(s.Answers, repo)
-			b.Docs.Forget(repo)
 			return nil
 		})
 	case "rules":
-		return done, b.Desk.Change(ctx, func(s *issue.Settings) error {
+		return done, b.Docs.Change(ctx, func(s *issue.Settings) error {
 			if s.Rooms == nil {
 				s.Rooms = map[string][]string{}
 			}

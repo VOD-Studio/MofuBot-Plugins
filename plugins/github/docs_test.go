@@ -1,13 +1,17 @@
 package main
 
 import (
+	"errors"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
 )
 
 func library(t *testing.T) *bench {
@@ -129,41 +133,211 @@ func TestDocsWithoutModel(t *testing.T) {
 	}
 }
 
-func TestPrivateDocsAreOff(t *testing.T) {
+func TestPrivateDocsRequireGrantForEachBinding(t *testing.T) {
 	b := library(t)
 	b.hub.private = true
-	b.act("add", nil, map[string]any{"repo": "o/app"}) // 重新读仓库的情况
-	if got := b.command(said(50, "张三三", "/docs 导入订阅")); got != "管理员没有打开文档问答。" || b.hub.blobs != 0 {
-		t.Error(got)
+	other := plugin.RoomRef{SiteID: "other", RoomID: room.RoomID}
+	b.act("rules", nil, map[string]any{"room:" + issue.Key(other): []any{"o/app"}})
+	if err := b.desk.Change(t.Context(), func(s *issue.Settings) error {
+		s.Answers = map[string]bool{"o/app": true} // 旧版本整仓开启，不等于同意公开私有内容
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	b.act("answers", map[string]any{"repo": "o/app", "on": true}, nil)
-	if got := b.command(said(50, "张三三", "/docs 导入订阅")); !strings.Contains(got, "usage.md") || strings.Contains(got, "Wiki") {
-		t.Error(got)
+	ask := said(50, "张三三", "/docs 导入订阅")
+	if got := b.command(ask); got != "管理员没有打开文档问答。" || b.hub.downloads() != 0 || len(b.group.prompts) != 0 {
+		t.Fatalf("旧设置越权：%s；下载 %d 次；模型调用 %d 次", got, b.hub.downloads(), len(b.group.prompts))
+	}
+	b.act("private_docs", map[string]any{"repo": "o/app", "room": issue.Key(room), "on": true}, nil)
+	if got := b.command(ask); !strings.Contains(got, "usage.md") || strings.Contains(got, "Wiki") {
+		t.Fatal(got)
+	}
+	for _, r := range []plugin.RoomRef{other, {SiteID: room.SiteID, RoomID: "telegram:-1002"}} {
+		scope := plugin.Scope{SiteID: r.SiteID, Room: true, RoomID: r.RoomID}
+		if out, err := b.Tool(t.Context(), scope, "github_docs", map[string]any{"query": "导入订阅"}); err == nil || out.Text != "" {
+			t.Errorf("%s 读到另一群的私有文档：%v %v", issue.Key(r), out, err)
+		}
+	}
+
+	// 解除绑定后再绑回来，旧授权也不能继续用。
+	b.act("rules", nil, map[string]any{"room:" + issue.Key(room): []any{}})
+	b.act("rules", nil, map[string]any{"room:" + issue.Key(room): []any{"o/app"}})
+	n := len(b.group.prompts)
+	if got := b.command(ask); got != "管理员没有打开文档问答。" || len(b.group.prompts) != n {
+		t.Errorf("重新绑定后还是用了旧授权：%s", got)
 	}
 }
 
-// 刚改成私有的仓库，读过的文档也不能再问；读到一半时关掉，读完也不能存回来。
-func TestDocsStopAtOnce(t *testing.T) {
+func TestPublicDocsToggleDoesNotAuthorizePrivate(t *testing.T) {
 	b := library(t)
-	if got := b.command(said(50, "张三三", "/docs 导入订阅")); !strings.Contains(got, "usage.md") {
+	ask := said(50, "张三三", "/docs 导入订阅")
+	b.act("answers", map[string]any{"repo": "o/app", "on": false}, nil)
+	if got := b.command(ask); got != "管理员没有打开文档问答。" || len(b.group.prompts) != 0 {
+		t.Fatalf("关掉以后仍用了模型：%s", got)
+	}
+	b.act("answers", map[string]any{"repo": "o/app", "on": true}, nil)
+	if got := b.command(ask); !strings.Contains(got, "usage.md") {
 		t.Fatal(got)
 	}
 	b.hub.private = true
-	if got := b.command(said(50, "张三三", "/docs 导入订阅")); got != "管理员没有打开文档问答。" {
-		t.Error(got)
+	n := len(b.group.prompts)
+	if got := b.command(ask); got != "管理员没有打开文档问答。" || len(b.group.prompts) != n {
+		t.Errorf("公开时重新开启不该让私有文档可查：%s", got)
 	}
+}
 
-	b.hub.private = false
-	b.hub.files["README.md"] += "改过"
-	b.hub.hold = make(chan struct{})
-	b.docs.Read(t.Context(), "o/app")
-	for b.hub.downloads() < 3 {
-		time.Sleep(time.Millisecond)
+type docsTransport func(*http.Request) (*http.Response, error)
+
+func (f docsTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDocsDoNotUseModelBeforeAuthorizing(t *testing.T) {
+	b := library(t)
+	var calls atomic.Int64
+	b.desk.GitHub.HTTP.Transport = docsTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("GitHub 离线")
+	})
+	if page := b.page("/docs"); !strings.Contains(page, "o/app") || !strings.Contains(page, "private_docs") || calls.Load() != 0 {
+		t.Fatalf("页面离线打不开或检查了网络：%s；%d 次请求", page, calls.Load())
 	}
-	b.docs.Forget("o/app")
-	close(b.hub.hold)
+	for _, scope := range []plugin.Scope{
+		{SiteID: room.SiteID, RoomID: room.RoomID},
+		{SiteID: room.SiteID, Room: true, RoomID: "telegram:-1002"},
+		{SiteID: room.SiteID, Room: true, RoomID: room.RoomID},
+	} {
+		if out, err := b.Command(t.Context(), scope, "docs", "导入订阅"); err != nil || strings.Contains(out.Text, "usage.md") || len(b.group.prompts) != 0 {
+			t.Errorf("未验证仓库却用了模型或文档：%v %v；%d 次模型调用", out, err, len(b.group.prompts))
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("私聊和未绑定群不应检查 GitHub：%d 次请求", n)
+	}
+}
+
+func TestDocsUseMetadataWithoutIssueEndpoints(t *testing.T) {
+	b := library(t)
+	b.desk.GitHub.HTTP.Transport = docsTransport(func(r *http.Request) (*http.Response, error) {
+		for _, endpoint := range []string{"/contents/.github/ISSUE_TEMPLATE", "/issues", "/labels"} {
+			if strings.Contains(r.URL.Path, endpoint) {
+				t.Errorf("读文档时调用了 Issue 接口：%s", r.URL.Path)
+				return nil, errors.New("令牌只能读文档")
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	if got := b.command(said(50, "张三三", "/docs 导入订阅")); !strings.Contains(got, "usage.md") {
+		t.Fatal(got)
+	}
+}
+
+func TestDocsCheckVisibilityBetweenModelCalls(t *testing.T) {
+	b := library(t)
+	b.group.model = func(plugin.HostGenerateParams) string {
+		b.hub.private = true
+		return "导入订阅"
+	}
+	if got := b.command(said(50, "张三三", "/docs 导入订阅")); got != "管理员没有打开文档问答。" || len(b.group.prompts) != 1 {
+		t.Errorf("关键词生成后权限已变：%s；%d 次模型调用", got, len(b.group.prompts))
+	}
+}
+
+func TestDocsRevokeStopsRefresh(t *testing.T) {
+	b := library(t)
+	b.hub.private = true
+	grant := func(on bool) {
+		b.act("private_docs", map[string]any{"repo": "o/app", "room": issue.Key(room), "on": on}, nil)
+	}
+	grant(true)
+	ask := said(50, "张三三", "/docs 导入订阅")
+	if got := b.command(ask); !strings.Contains(got, "usage.md") {
+		t.Fatal(got)
+	}
+	b.hub.files["README.md"] += "\n\n新文档内容"
+	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(release)
+	b.desk.GitHub.HTTP.Transport = docsTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/git/blobs/") {
+			close(entered)
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+				return nil, r.Context().Err()
+			case <-release:
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	if err := b.docs.Read(t.Context(), "o/app"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("没有开始重新下载文档")
+	}
+	// 直接调用 Act，不等后台任务，验证撤权动作本身会取消读请求。
+	if _, err := b.Act(t.Context(), plugin.UIRequest{UI: "github", Lang: "zh", Viewer: plugin.Viewer{Audience: plugin.ForAdmin},
+		Action: "private_docs", Args: map[string]any{"repo": "o/app", "room": issue.Key(room), "on": false}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("撤销授权没有取消下载")
+	}
 	b.docs.Wait()
-	if v, err := b.docs.Index("o/app"); v != nil || err != nil {
-		t.Errorf("关掉以后又存回来了：%v %v", v, err)
+	if v, reading, err := b.docs.Status(t.Context(), "o/app"); v != nil || reading || err != nil {
+		t.Errorf("撤权后仍有缓存或后台任务：%v %v %v", v, reading, err)
+	}
+	n := len(b.group.prompts)
+	if got := b.command(ask); got != "管理员没有打开文档问答。" || len(b.group.prompts) != n {
+		t.Errorf("撤权后仍然用了文档或模型：%s", got)
+	}
+	b.desk.GitHub.HTTP.Transport = nil
+	grant(true)
+	scope := plugin.Scope{SiteID: room.SiteID, Room: true, RoomID: room.RoomID}
+	out, err := b.Tool(t.Context(), scope, "github_docs", map[string]any{"query": "新文档内容"})
+	if err != nil || !strings.Contains(out.Text, "新文档内容") {
+		t.Errorf("重新授权后仍使用撤权前的缓存：%v %v", out, err)
+	}
+}
+
+func TestDocsUnbindStopsInFlightAnswer(t *testing.T) {
+	b := library(t)
+	b.hub.private = true
+	b.act("private_docs", map[string]any{"repo": "o/app", "room": issue.Key(room), "on": true}, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	b.group.model = func(p plugin.HostGenerateParams) string {
+		if !strings.HasPrefix(p.Prompt, "资料：") {
+			return "导入订阅"
+		}
+		close(entered)
+		<-release
+		return "私有文档内容 [1]"
+	}
+	type result struct {
+		out plugin.Result
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		scope := plugin.Scope{SiteID: room.SiteID, Room: true, RoomID: room.RoomID}
+		out, err := b.Command(t.Context(), scope, "docs", "导入订阅")
+		done <- result{out, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("没有开始用文档回答")
+	}
+	b.act("rules", nil, map[string]any{"room:" + issue.Key(room): []any{}})
+	select {
+	case res := <-done:
+		if res.err != nil || res.out.Text != "管理员没有打开文档问答。" {
+			t.Errorf("解除绑定后还返回了私有答案：%v %v", res.out, res.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("解除绑定没有取消等待中的模型回答")
 	}
 }

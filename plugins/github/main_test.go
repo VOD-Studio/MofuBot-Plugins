@@ -53,8 +53,6 @@ type hub struct {
 	// files 是仓库里的文件，wiki 是 Wiki 的页面，blobs 数下载了几次。
 	files, wiki map[string]string
 	blobs       int
-	// hold 不为空时，下载文件要等它关闭。
-	hold chan struct{}
 	// since 是上次从什么时候看起，query 是上次搜的条件。
 	since, query string
 	*httptest.Server
@@ -165,9 +163,6 @@ func newHub(t *testing.T) *hub {
 		h.mu.Lock()
 		h.blobs++
 		h.mu.Unlock()
-		if h.hold != nil {
-			<-h.hold
-		}
 		for name, text := range h.files {
 			if hex.EncodeToString([]byte(name+text)) == r.PathValue("sha") {
 				reply(w, map[string]any{"content": []byte(text)})
@@ -253,6 +248,13 @@ func (h *hub) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.issues)
+}
+
+// written 列出发出去的评论。
+func (h *hub) written() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.comments)
 }
 
 func (h *hub) downloads() int {
