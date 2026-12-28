@@ -129,6 +129,13 @@ func newHub(t *testing.T) *hub {
 	return h
 }
 
+// count 等断在路上的那次请求也写完，再数有几个 issue。
+func (h *hub) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.issues)
+}
+
 // group 是假的群。
 type group struct {
 	mu       sync.Mutex
@@ -211,12 +218,15 @@ type bench struct {
 	*plugintest.Session
 	hub   *hub
 	group *group
+	room  *plugintest.Room
 	desk  *issue.Desk
 }
 
 func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 	t.Helper()
 	b := &bench{T: t, hub: newHub(t), group: &group{messages: messages, files: map[string][]byte{}, dir: t.TempDir()}}
+	b.room = plugintest.NewRoom(t)
+	b.room.RoomRef = room
 	client := gh.New("token")
 	client.API, client.Uploads = b.hub.URL, b.hub.URL
 	b.desk = &issue.Desk{GitHub: client, Now: func() time.Time { return start.Add(20 * time.Minute) }}
@@ -279,7 +289,7 @@ func (b *bench) only() *issue.Draft {
 func (b *bench) press(who, data string, manage bool) string {
 	b.Helper()
 	d := b.only()
-	out, err := b.Press(b.T.Context(), plugin.PressParams{Room: room, MessageID: d.Card, Person: plugin.ChatPerson{ID: "telegram:" + who, Name: who, Manage: manage}, Data: data + ":" + d.ID})
+	out, err := b.Press(b.T.Context(), b.room, d.Card, plugin.ChatPerson{ID: "telegram:" + who, Name: who, Manage: manage}, data+":"+d.ID)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -367,12 +377,12 @@ func TestWholeWay(t *testing.T) {
 	// 别人随便回复不接，反馈的人回复才接。
 	answer := said(6, "王五五", "0.1")
 	answer.ReplyTo = d.Card
-	if out, err := b.Message(t.Context(), plugin.MessageParams{Message: answer}); err != nil || out.Handled {
+	if out, err := b.Message(t.Context(), b.room, answer); err != nil || out.Handled {
 		t.Errorf("%v %v", out, err)
 	}
 	answer = said(7, "张三三", "Pura 70 Ultra，HarmonyOS 6.0，软件是 0.7.4")
 	answer.ReplyTo = d.Card
-	if out, err := b.Message(t.Context(), plugin.MessageParams{Message: answer}); err != nil || !out.Handled {
+	if out, err := b.Message(t.Context(), b.room, answer); err != nil || !out.Handled {
 		t.Fatalf("%v %v", out, err)
 	}
 	b.desk.Wait()
@@ -464,13 +474,13 @@ func TestSubmitChecks(t *testing.T) {
 	// 写进去了但没有回音，再提交时不能有两份。
 	b.hub.lose = true
 	b.act("submit", id, form)
-	if d = b.only(); d.State != issue.Posting || len(b.hub.issues) != 3 {
-		t.Fatalf("%s %d", d.State, len(b.hub.issues))
+	if d = b.only(); d.State != issue.Posting || b.hub.count() != 3 {
+		t.Fatalf("%s %d", d.State, b.hub.count())
 	}
 	b.page("/draft/" + d.ID)
 	b.act("submit", id, nil)
-	if d = b.only(); d.State != issue.Posted || len(b.hub.issues) != 3 || d.Number != b.hub.issues[0].Number {
-		t.Fatalf("%s %d", d.State, len(b.hub.issues))
+	if d = b.only(); d.State != issue.Posted || b.hub.count() != 3 || d.Number != b.hub.issues[0].Number {
+		t.Fatalf("%s %d", d.State, b.hub.count())
 	}
 }
 

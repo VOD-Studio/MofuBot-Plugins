@@ -9,5 +9,9 @@
       }
     }
   ],
+  "hooks": [
+    "message",
+    "press"
+  ],
   "health": true
 }

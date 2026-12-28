@@ -1,7 +1,7 @@
 github.com/6tail/lunar-go v1.4.8 h1:zoyDiVRdD8fyf2EDu0DzhAxgRfTr4Bm+PgIMo/xEs7s=
 github.com/6tail/lunar-go v1.4.8/go.mod h1:mMvCby9aWTSmsZjnv+5EOW7taJFV4RsjNcQLRl/3whY=
-github.com/VOD-Studio/mofubot v0.2.31 h1:OmaBBXBYUqyip9kNwXZxs0TOg41mrGHb7ujJd2VstsI=
-github.com/VOD-Studio/mofubot v0.2.31/go.mod h1:sN907Cros9RSvi4Gd0JG6CbM0x5fKkSw8n2j64ldsrw=
+github.com/VOD-Studio/mofubot v0.2.35-0.20261228113417-81d8901308da h1:i7yIZD8/Ii4N5L/VfmErUd3rXcQVEe1w0Df43EfcztA=
+github.com/VOD-Studio/mofubot v0.2.35-0.20261228113417-81d8901308da/go.mod h1:sN907Cros9RSvi4Gd0JG6CbM0x5fKkSw8n2j64ldsrw=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
