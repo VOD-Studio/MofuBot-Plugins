@@ -75,6 +75,8 @@ type Notice struct {
 	Direct bool     `json:"direct,omitempty"`
 	Repo   string   `json:"repo"`
 	On     []string `json:"on,omitempty"`
+	// Since 是每一样从什么时候打开的，在那以前的不发。
+	Since map[string]time.Time `json:"since,omitempty"`
 	// Digest 是几点发前一天的简报，-1 表示不发。
 	Digest int `json:"digest"`
 }

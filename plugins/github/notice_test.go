@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,23 @@ func TestNews(t *testing.T) {
 	if got = b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "还有 125 个") {
 		t.Errorf("%+v", got)
 	}
+	// 另一个地方后来才打开，不发打开之前的；一次发了很多版本时说还有几个。
+	b.now = b.now.Add(time.Hour)
+	for n := range 5 {
+		b.hub.releases = append([]gh.Release{{Tag: "v9." + strconv.Itoa(n), Published: b.now, URL: "https://x/v9"}}, b.hub.releases...)
+	}
+	b.hub.issues = append([]gh.Issue{{Number: 900, Title: "刚才的", Created: b.now}}, b.hub.issues...)
+	b.now = b.now.Add(time.Minute)
+	b.notify(room, "-1", issue.OnIssue, issue.OnRelease)
+	b.notify(private, "-1", issue.OnIssue, issue.OnRelease)
+	b.now = b.now.Add(time.Minute)
+	for n := range 5 {
+		b.hub.releases = append([]gh.Release{{Tag: "v10." + strconv.Itoa(n), Published: b.now, URL: "https://x/v10"}}, b.hub.releases...)
+	}
+	b.now = b.now.Add(time.Minute)
+	if got = b.look(); len(got) != 2 || !strings.Contains(got[0].Text, "#900") || strings.Contains(got[1].Text, "#900") || strings.Contains(got[0].Text+got[1].Text, "v9.") || !strings.Contains(got[1].Text, "还有 2 个版本") {
+		t.Errorf("%+v", got)
+	}
 	if out := b.act("notice", nil, map[string]any{"room": issue.Key(room), "repo": "o/app", "digest": "-1"}); out.Errors["on"] == "" {
 		t.Error("什么都不选不该保存")
 	}
@@ -124,6 +142,11 @@ func TestDigest(t *testing.T) {
 		t.Fatalf("还没到点：%+v", got)
 	}
 	b.now = time.Date(2026, 12, 29, 9, 3, 0, 0, zone)
+	b.hub.down = true
+	if err := b.FireSchedule(b.T.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID}); err == nil {
+		t.Fatal("没有取到时应当报错")
+	}
+	b.hub.down = false // 过几分钟好了，还能发
 	got := b.look()
 	if len(got) != 1 || !strings.Contains(got[0].Text, "12 月 28 日 简报") || !strings.Contains(got[0].Text, "新 issue 7 个") || !strings.Contains(got[0].Text, "30 个 issue 开放中") {
 		t.Fatalf("%+v", got)

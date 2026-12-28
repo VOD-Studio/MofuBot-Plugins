@@ -307,10 +307,13 @@ func (f *Follow) Message(ctx context.Context, p plugin.MessageParams) (plugin.Me
 
 func (f *Follow) stale(v view) bool { return f.Desk.Now().Sub(v.At) > keepCard }
 
-// allowed 表示这个群现在还能处理这个仓库的 issue。
-func allowed(set issue.Settings, v view) bool {
-	return !set.Locked && slices.Contains(set.Rooms[issue.Key(v.Room)], v.Repo)
+// shared 表示这个群现在还用着这个仓库，不用了的不能再从旧卡片里看。
+func shared(set issue.Settings, v view) bool {
+	return slices.Contains(set.Rooms[issue.Key(v.Room)], v.Repo)
 }
+
+// allowed 表示这个群现在还能处理这个仓库的 issue。
+func allowed(set issue.Settings, v view) bool { return !set.Locked && shared(set, v) }
 
 func (f *Follow) later(ctx context.Context, run func(ctx context.Context) error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -343,6 +346,9 @@ func (f *Follow) Press(ctx context.Context, p plugin.PressParams) (out plugin.Pr
 	set, err := f.Desk.Settings(ctx)
 	if err != nil {
 		return out, true, err
+	}
+	if !shared(set, v) {
+		return plugin.PressResult{Toast: "这个群已经不用这个仓库了"}, true, nil
 	}
 	n, _ := strconv.Atoi(value)
 	switch what {

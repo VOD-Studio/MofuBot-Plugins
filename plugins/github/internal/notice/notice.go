@@ -68,7 +68,7 @@ var (
 
 func noticeKey(v issue.Notice) string { return issue.Key(v.Room) + "|" + v.Repo }
 
-// Check 看一遍全部仓库，有新的就发。第一次看一个仓库时只记下现在的位置。
+// Check 看一遍全部仓库，有新的就发。
 func (n *Notice) Check(ctx context.Context) error {
 	set, err := n.Desk.Settings(ctx)
 	if err != nil {
@@ -152,13 +152,21 @@ func (n *Notice) news(ctx context.Context, repo string, list []issue.Notice) err
 		return err
 	}
 	now := n.Desk.Now()
-	if !known {
-		return marks.Put(ctx, n.host, repo, mark{Issue: now, Release: now, Run: now})
+	if !known { // 第一次看，从最早打开的那一刻算起
+		from := now
+		for _, v := range list {
+			for _, k := range v.On {
+				if at := v.Since[k]; at.Before(from) {
+					from = at
+				}
+			}
+		}
+		m = mark{Issue: from, Release: from, Run: from}
 	}
 	next := m
 	var issues, pulls []gh.Issue
 	if wants(list, issue.OnIssue) || wants(list, issue.OnPull) {
-		all, err := n.Desk.GitHub.Newest(ctx, repo, m.Issue)
+		all, _, err := n.Desk.GitHub.Newest(ctx, repo, m.Issue)
 		if err != nil {
 			return err
 		}
@@ -235,7 +243,16 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
+// recent 去掉这个地方打开这一样之前的。
+func recent[T any](list []T, v issue.Notice, kind string, at func(T) time.Time) []T {
+	return slices.DeleteFunc(slices.Clone(list), func(one T) bool { return !at(one).After(v.Since[kind]) })
+}
+
 func write(v issue.Notice, releases []gh.Release, issues, pulls []gh.Issue, runs []gh.Run) string {
+	created := func(i gh.Issue) time.Time { return i.Created }
+	issues, pulls = recent(issues, v, issue.OnIssue, created), recent(pulls, v, issue.OnPull, created)
+	releases = recent(releases, v, issue.OnRelease, func(r gh.Release) time.Time { return r.Published })
+	runs = recent(runs, v, issue.OnFailure, func(r gh.Run) time.Time { return r.Updated })
 	var parts []string
 	if slices.Contains(v.On, issue.OnRelease) {
 		for _, r := range releases[:min(len(releases), 3)] {
@@ -249,12 +266,15 @@ func write(v issue.Notice, releases []gh.Release, issues, pulls []gh.Issue, runs
 			}
 			parts = append(parts, text)
 		}
+		if len(releases) > 3 {
+			parts = append(parts, fmt.Sprintf("还有 %d 个版本：https://github.com/%s/releases", len(releases)-3, v.Repo))
+		}
 	}
 	if slices.Contains(v.On, issue.OnIssue) {
 		// 群里整理出来的，提交时已经在群里说过了。
 		own := issues
 		if !v.Direct {
-			own = slices.DeleteFunc(slices.Clone(issues), func(i gh.Issue) bool { return strings.Contains(i.Body, issue.Mark) })
+			own = slices.DeleteFunc(issues, func(i gh.Issue) bool { return strings.Contains(i.Body, issue.Mark) })
 		}
 		parts = append(parts, lines("新 issue", own)...)
 	}
@@ -294,10 +314,25 @@ func lines(title string, list []gh.Issue) []string {
 	return []string{b.String()}
 }
 
+// send 发出去，一条放不下时在空行的地方分开。
 func (n *Notice) send(ctx context.Context, v issue.Notice, text string) {
-	if _, err := n.host.ChatSend(ctx, plugin.ChatSendParams{Room: v.Room, Text: issue.Clip(text, 3900), ChatStyle: plugin.ChatStyle{NoPreview: true}}); err != nil {
-		slog.Warn("仓库的动态没有发出去", "repo", v.Repo, "room", v.Name, "error", err)
+	now := ""
+	post := func() {
+		if _, err := n.host.ChatSend(ctx, plugin.ChatSendParams{Room: v.Room, Text: issue.Clip(now, 3900), ChatStyle: plugin.ChatStyle{NoPreview: true}}); err != nil {
+			slog.Warn("仓库的动态没有发出去", "repo", v.Repo, "room", v.Name, "error", err)
+		}
 	}
+	for part := range strings.SplitSeq(text, "\n\n") {
+		if now != "" && len([]rune(now+part)) > 3800 {
+			post()
+			now = ""
+		}
+		if now != "" {
+			now += "\n\n"
+		}
+		now += part
+	}
+	post()
 }
 
 // daily 到了时间就发前一天的简报，那天没有动静就不发。
@@ -326,12 +361,13 @@ func (n *Notice) daily(ctx context.Context, repo string, list []issue.Notice) er
 		if last == day || now.Hour() < v.Digest {
 			continue
 		}
-		if err := digests.Put(ctx, n.host, noticeKey(v), day); err != nil {
-			return err
-		}
 		// 停机错过好几个小时的也不补，免得半夜发出来。
 		if known && now.Hour() < v.Digest+3 {
 			due = append(due, v)
+			continue
+		}
+		if err := digests.Put(ctx, n.host, noticeKey(v), day); err != nil {
+			return err
 		}
 	}
 	if len(due) == 0 {
@@ -342,6 +378,10 @@ func (n *Notice) daily(ctx context.Context, repo string, list []issue.Notice) er
 		return err
 	}
 	for _, v := range due {
+		// 写好了才记下，没有取全时过几分钟再试。
+		if err := digests.Put(ctx, n.host, noticeKey(v), day); err != nil {
+			return err
+		}
 		if text != "" {
 			n.send(ctx, v, fmt.Sprintf("%s · %s 简报\n\n%s", repo, from.Format("1 月 2 日"), text))
 		}

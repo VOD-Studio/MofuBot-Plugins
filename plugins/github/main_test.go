@@ -46,6 +46,8 @@ type hub struct {
 	talk     map[string][]gh.Issue
 	releases []gh.Release
 	runs     []gh.Run
+	// down 表示搜索暂时用不了。
+	down bool
 	// found 按搜索条件里的词返回数量。
 	found map[string]int
 	// files 是仓库里的文件，wiki 是 Wiki 的页面，blobs 数下载了几次。
@@ -97,7 +99,8 @@ func newHub(t *testing.T) *hub {
 			return
 		}
 		if page, _ := strconv.Atoi(r.URL.Query().Get("page")); page > 0 {
-			reply(w, h.issues[min(len(h.issues), (page-1)*100):min(len(h.issues), page*100)])
+			size, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+			reply(w, h.issues[min(len(h.issues), (page-1)*size):min(len(h.issues), page*size)])
 			return
 		}
 		reply(w, h.issues)
@@ -125,11 +128,19 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /repos/o/app/issues/{n}/comments", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		reply(w, h.talk[r.PathValue("n")])
+		list, page := h.talk[r.PathValue("n")], 1
+		if v := r.URL.Query().Get("page"); v != "" {
+			page, _ = strconv.Atoi(v)
+		}
+		reply(w, list[min(len(list), (page-1)*100):min(len(list), page*100)])
 	})
 	mux.HandleFunc("GET /repos/o/app/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) { reply(w, gh.User{Login: "mofu-bot"}) })
 	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		if h.down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		h.mu.Lock()
 		h.query = r.URL.Query().Get("q")
 		h.mu.Unlock()
@@ -188,7 +199,7 @@ func newHub(t *testing.T) *hub {
 		var in gh.NewIssue
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		n := 8 + len(h.issues)
-		v := gh.Issue{Number: n, Title: in.Title, Body: in.Body, State: "open", URL: fmt.Sprintf("https://github.com/o/app/issues/%d", n)}
+		v := gh.Issue{Number: n, Title: in.Title, Body: in.Body, State: "open", Created: start.Add(time.Hour), URL: fmt.Sprintf("https://github.com/o/app/issues/%d", n)}
 		v.Body += "\nLABELS " + strings.Join(in.Labels, ",")
 		h.issues = append([]gh.Issue{v}, h.issues...)
 		if h.lose {
@@ -592,9 +603,26 @@ func TestSubmitChecks(t *testing.T) {
 		t.Fatalf("%s %d", d.State, b.hub.count())
 	}
 	b.page("/draft/" + d.ID)
+	// 后来又来了很多，也要找得到。
+	mine := b.hub.issues[0].Number
+	for n := range 130 {
+		b.hub.issues = append([]gh.Issue{{Number: 100 + n, Title: "别的", Created: start.Add(2 * time.Hour)}}, b.hub.issues...)
+	}
 	b.act("submit", id, nil)
-	if d = b.only(); d.State != issue.Posted || b.hub.count() != 3 || d.Number != b.hub.issues[0].Number {
+	if d = b.only(); d.State != issue.Posted || b.hub.count() != 133 || d.Number != mine {
 		t.Fatalf("%s %d", d.State, b.hub.count())
+	}
+}
+
+// 模型没有写标题，又去掉了前面的消息时，用被回复的那句话。
+func TestTitleFallsBackToSeed(t *testing.T) {
+	b := setup(t, said(1, "李四四", "中午吃什么"), said(2, "王五五", "随便"), said(3, "张三三", "切换网络后断开"))
+	b.group.model = func(plugin.HostGenerateParams) string { return `{"relevant":[3],"template":"bug_report.yml"}` }
+	ask := said(4, "张三三", "/issue")
+	ask.ReplyTo = "3"
+	b.command(ask)
+	if d := b.only(); d.State != issue.Open || !strings.HasSuffix(d.Title, "切换网络后断开") || len(d.Lines) != 1 {
+		t.Fatalf("%+v", d)
 	}
 }
 

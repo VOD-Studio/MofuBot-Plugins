@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
@@ -131,7 +132,19 @@ func (b *Board) actNotice(ctx context.Context, l lang, r plugin.UIRequest) (out 
 			if !slices.Contains(s.Repos, v.Repo) {
 				return errors.New(l.gone())
 			}
-			s.Notices = append(slices.DeleteFunc(s.Notices, func(x issue.Notice) bool { return noticeID(x) == noticeID(v) }), v)
+			i := slices.IndexFunc(s.Notices, func(x issue.Notice) bool { return noticeID(x) == noticeID(v) })
+			v.Since = map[string]time.Time{}
+			for _, k := range v.On {
+				v.Since[k] = b.Desk.Now()
+				if i >= 0 && slices.Contains(s.Notices[i].On, k) { // 本来就开着的接着算
+					v.Since[k] = s.Notices[i].Since[k]
+				}
+			}
+			if i >= 0 {
+				s.Notices[i] = v
+			} else {
+				s.Notices = append(s.Notices, v)
+			}
 			return nil
 		})
 	}
