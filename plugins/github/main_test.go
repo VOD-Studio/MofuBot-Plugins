@@ -44,6 +44,8 @@ type hub struct {
 	talk     map[string][]gh.Issue
 	releases []gh.Release
 	runs     []gh.Run
+	// down 表示搜索暂时用不了。
+	down bool
 	// found 按搜索条件里的词返回数量。
 	found map[string]int
 	// since 是上次从什么时候看起，query 是上次搜的条件。
@@ -130,6 +132,10 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /repos/o/app/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
 	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) { reply(w, gh.User{Login: "mofu-bot"}) })
 	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		if h.down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		h.mu.Lock()
 		h.query = r.URL.Query().Get("q")
 		h.mu.Unlock()
