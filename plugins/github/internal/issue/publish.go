@@ -24,6 +24,7 @@ var (
 	ErrToken   = errors.New("还没有填 GitHub 令牌")
 	ErrMissing = errors.New("还有必填的栏目没填")
 	ErrPrivate = errors.New("这像是安全问题，不能直接公开")
+	ErrConsent = errors.New("还有人没有同意公开自己说的话")
 	ErrBusy    = errors.New("正在处理，稍等一下")
 	ErrLong    = errors.New("正文太长，GitHub 最多收 65536 个字符")
 )
@@ -126,6 +127,8 @@ func (d *Desk) Submit(ctx context.Context, id string) error {
 			return ErrClosed
 		case v.Private:
 			return ErrPrivate
+		case len(v.Silent()) > 0:
+			return ErrConsent
 		case v.Target == 0 && (len(v.Missing()) > 0 || strings.TrimSpace(v.Title) == ""):
 			return ErrMissing
 		}

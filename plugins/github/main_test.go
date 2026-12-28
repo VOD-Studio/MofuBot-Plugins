@@ -460,8 +460,86 @@ func complete(b *bench, extra map[string]any) (string, map[string]any) {
 	return b.only().ID, form
 }
 
+// agree 让还没回答的人都同意。
+func (b *bench) agree() {
+	b.Helper()
+	for _, p := range b.only().Silent() {
+		b.press(p.Name, "ok", false)
+	}
+}
+
+// 有人没回答时不能提交，管理员可以去掉他说的话。
+func TestConsentComesFirst(t *testing.T) {
+	b := story(t)
+	id, form := complete(b, nil)
+	submit := func() error {
+		_, err := b.Act(t.Context(), plugin.UIRequest{UI: "github", Viewer: plugin.Viewer{Audience: plugin.ForAdmin}, Action: "submit", Args: map[string]any{"id": id}, Form: form})
+		b.desk.Wait()
+		return err
+	}
+	b.press("张三三", "ok", false)
+	if err := submit(); err == nil || b.only().State != issue.Open || b.hub.count() != 2 {
+		t.Fatalf("李四四还没回答：%v", err)
+	}
+	if !strings.Contains(b.page("/draft/"+id), "还有 1 个人没同意公开") {
+		t.Error("没有说明为什么不能提交")
+	}
+	b.group.model = func(plugin.HostGenerateParams) string {
+		return `{"relevant":[1,2],"reporter":1,"template":"bug_report.yml","title":"断开","fields":{"steps":"断开"}}`
+	}
+	b.act("without", map[string]any{"id": id, "person": "telegram:李四四"}, nil)
+	d := b.only()
+	if len(d.Silent()) != 0 || len(d.Lines) != 2 || d.Values["steps"] != "断开" || !strings.Contains(d.Note, "重新整理") {
+		t.Fatalf("%+v", d)
+	}
+	if err := submit(); err != nil || b.only().State != issue.Posted {
+		t.Fatal(err, b.only().Note)
+	}
+}
+
+// 正在处理别的回复时有人不愿意公开，先记下来，他的话不能又放回来。
+func TestRefusalWhileBusy(t *testing.T) {
+	b := story(t)
+	d := b.only()
+	first := true
+	b.group.model = func(p plugin.HostGenerateParams) string {
+		if strings.Contains(p.Prompt, "这样回答") {
+			if first {
+				first = false
+				out, err := b.Press(t.Context(), b.room, d.Card, plugin.ChatPerson{ID: "telegram:李四四", Name: "李四四"}, "no:"+d.ID)
+				if err != nil || !strings.Contains(out.Toast, "不用你说的话") {
+					t.Errorf("%v %v", out, err)
+				}
+				now, err := b.desk.Get(t.Context(), d.ID)
+				if err != nil || slices.ContainsFunc(now.Lines, func(l issue.Line) bool { return now.People[l.By].Name == "李四四" }) || now.Values["steps"] != "" {
+					t.Errorf("答应的时候就应当去掉了：%+v %v", now, err)
+				}
+			}
+			return `{"fields":{"device":"Pura 70"}}`
+		}
+		return `{"relevant":[1,2,3],"reporter":1,"template":"bug_report.yml","title":"断开","fields":{"steps":"重新整理过"}}`
+	}
+	answer := said(7, "张三三", "Pura 70")
+	answer.ReplyTo = d.Card
+	if out, err := b.Message(t.Context(), b.room, answer); err != nil || !out.Handled {
+		t.Fatalf("%v %v", out, err)
+	}
+	b.desk.Wait()
+	if first {
+		t.Fatal("没有走到")
+	}
+	d = b.only()
+	if slices.ContainsFunc(d.Lines, func(l issue.Line) bool { return d.People[l.By].Name == "李四四" }) || d.Values["steps"] != "重新整理过" {
+		t.Errorf("%+v", d)
+	}
+	if !slices.ContainsFunc(d.Lines, func(l issue.Line) bool { return l.ID == "7" }) {
+		t.Error("张三三补充的话丢了")
+	}
+}
+
 func TestSubmitChecks(t *testing.T) {
 	b := story(t)
+	b.agree()
 	d := b.only()
 	id := map[string]any{"id": d.ID}
 	if out := b.act("submit", id, map[string]any{"title": "x"}); out.Errors["f:version"] == "" || len(b.hub.issues) != 2 {
@@ -507,6 +585,7 @@ func TestTitleFallsBackToSeed(t *testing.T) {
 
 func TestAddToExisting(t *testing.T) {
 	b := story(t)
+	b.agree()
 	id, _ := complete(b, nil)
 	b.act("submit", map[string]any{"id": id}, map[string]any{"title": "断开", "target": "7", "f:steps": "步骤"})
 	if d := b.only(); d.State != issue.Posted || d.Number != 7 {
@@ -534,6 +613,7 @@ func TestSecurityIsHeld(t *testing.T) {
 		t.Error("没有给出私下报告的地方")
 	}
 	b.act("public", map[string]any{"id": id}, nil)
+	b.agree()
 	b.act("submit", map[string]any{"id": id}, form)
 	if d := b.only(); d.State != issue.Posted {
 		t.Fatal(d.State, d.Note)

@@ -270,14 +270,13 @@ func (b *Board) foot(l lang, d issue.Draft) ui.Nodes {
 		}
 	}
 	text := fmt.Sprintf(l.t("会公开发到 %s，带上勾选的 %d 个图片和视频。图片传上去以后不能删除。", "This posts to %s with the %d pictures and videos you ticked. Uploaded media can't be deleted.", "%s に投稿し、選んだ画像と動画 %d 件を付けます。アップロードした画像は消せません。"), d.Repo, picked)
-	if n := len(d.Silent()); n > 0 {
-		text += fmt.Sprintf(l.t("还有 %d 个人没有回答愿不愿意公开。", " %d people have not said whether their words can be public.", " %d 人がまだ公開に同意していません。"), n)
-	}
-	submit := ui.Button{ID: "submit", Label: l.t("提交到 GitHub", "Post to GitHub", "GitHub に送信"), Look: "primary", Disabled: d.Private, Action: ui.Action{
+	submit := ui.Button{ID: "submit", Label: l.t("提交到 GitHub", "Post to GitHub", "GitHub に送信"), Look: "primary", Disabled: d.Private || len(d.Silent()) > 0, Action: ui.Action{
 		Do: "submit", Args: map[string]any{"id": d.ID}, Form: sheet, Confirm: &ui.Confirm{Title: l.t("提交到 GitHub？", "Post to GitHub?", "GitHub に送信しますか？"), Text: text, Label: l.t("提交", "Post", "送信")},
 	}}
 	if d.Private {
 		submit.Why = l.t("先确认不是安全问题", "First confirm it isn't a security problem", "先にセキュリティの問題でないことを確認してください")
+	} else if n := len(d.Silent()); n > 0 {
+		submit.Why = fmt.Sprintf(l.t("还有 %d 个人没同意公开，等他回答，或去掉他说的话", "%d people haven't agreed yet. Wait for them, or remove what they said", "%d 人がまだ同意していません。返事を待つか、その人の発言を外してください"), n)
 	}
 	return ui.Nodes{ui.Row{Gap: ui.S, Justify: "between", Wrap: true, Children: ui.Nodes{
 		ui.Button{ID: "drop", Label: l.t("放弃", "Drop", "破棄"), Look: "danger", Action: ui.Action{Do: "drop", Args: map[string]any{"id": d.ID}, Confirm: &ui.Confirm{
@@ -319,13 +318,18 @@ func (b *Board) source(l lang, d issue.Draft) ui.Nodes {
 	for i, m := range d.Lines {
 		who := d.People[m.By]
 		item := ui.ListItem{Key: strconv.Itoa(i), Title: who.Name, Text: m.Text}
-		switch who.Consent {
-		case issue.Agreed:
-		default:
+		if who.Consent != issue.Agreed {
 			item.Trail = ui.Nodes{ui.Tag{Text: l.t("还没同意公开", "No consent yet", "未同意"), Tone: ui.Lemon}}
 		}
 		if link := original(d.Room, m.ID); link != "" {
 			item.Menu = []ui.MenuItem{{Label: l.t("在 Telegram 里看", "Open in Telegram", "Telegram で開く"), Icon: "external", Action: ui.Action{Href: link}}}
+		}
+		if who.Consent != issue.Agreed && m.By != d.Reporter && d.State == issue.Open {
+			item.Menu = append(item.Menu, ui.MenuItem{Label: l.t("去掉他说的话", "Remove what they said", "この人の発言を外す"), Icon: "trash", Danger: true, Action: ui.Action{
+				Do: "without", Args: map[string]any{"id": d.ID, "person": who.ID}, Confirm: &ui.Confirm{
+					Title: l.t("去掉他说的话和发的图？", "Remove their words and pictures?", "この人の発言と画像を外しますか？"),
+					Text:  l.t("剩下的会重新整理，手动改过的内容会丢掉。", "The rest is written up again, and your own edits are lost.", "残りをまとめ直します。手で直した内容は失われます。"),
+					Label: l.t("去掉", "Remove", "外す"), Danger: true}}})
 		}
 		said = append(said, item)
 	}
@@ -444,6 +448,11 @@ func (b *Board) act(ctx context.Context, r plugin.UIRequest) (ui.Reply, error) {
 	case "drop":
 		if err = b.Desk.Drop(ctx, id); err == nil {
 			return ui.Reply{To: "/", Toast: &ui.Toast{Text: l.t("放弃了", "Dropped", "破棄しました")}}, nil
+		}
+	case "without":
+		person, _ := r.Args["person"].(string)
+		if err = b.Desk.Without(ctx, id, person); err == nil {
+			return done("去掉了，正在重新整理", "Removed. Writing it up again", "外しました。まとめ直しています")
 		}
 	case "public":
 		if err = b.Desk.Publicize(ctx, id); err == nil {
