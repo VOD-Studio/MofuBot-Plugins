@@ -76,6 +76,9 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 | Write it yourself | `/issue Disconnects after switching networks`, also as a picture caption |
 | Pick a repository | `/issue name` when the chat has several. The first is the default |
 | Add missing details | Reply to the bot's message with text or pictures |
+| Read issues | `/issues` lists open ones, `/issues word` searches titles, `/issues 12` opens #12. You can also just ask the bot whether something was reported |
+| Ask the docs | `/docs How do I import a subscription`, reply to a question with `/docs`, or just ask the bot. Answers name their sources |
+| Comment, close, reopen | Chat admins reply to the message about #12 to comment, after a confirmation, and use the buttons to close or reopen it. This can be turned off in the admin panel |
 
 **Before anything is posted**
 
@@ -86,7 +89,15 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 - Possible vulnerabilities are held back, with a link to the repository's private reporting page.
 - After admin confirmation, attachments are uploaded before the issue or comment is posted. Uploaded files can remain on GitHub even if posting fails. The plugin cannot retract them. Check each upload status before retrying. After a lost connection the plugin checks whether the issue was posted.
 
-**What is sent**: with consent, the model may receive masked text, log excerpts and up to four previews. Title keywords are sent to GitHub for duplicate searches only after consent to publish. The confirmed title, body and selected files go to GitHub. Drafts stay on your server. Original messages and media are removed after posting or dropping a draft. Unsubmitted drafts expire after 30 days.
+**Follow-up**: with the scheduled tasks permission, posted issues are checked every 10 minutes. The reporter is notified about maintainer replies, closures and reopenings. A fix notice requires an issue closed as completed and a later stable release whose notes explicitly say it fixes that issue. Notifications stop when the reporter opts out, leaves the chat, the repository is unlinked, or 180 days have passed.
+
+**Release notes in group chats**: for ArkClash, add `VOD-Studio/ArkClash` under Repositories and chats, grant the scheduling permission, then open Notices, select the group and repository, enable Stable release notes and save. Pre-release notes are an independent subscription. The plugin checks GitHub Releases every five minutes. It sends the version, changes, upgrade instructions and release link for new publications only, excluding drafts and collapsed technical details. Use only one notification source if the group already receives Telegram announcements from the repository.
+
+**Other notices**: choose issues, pull requests and default-branch checks separately for each group or private chat. Only the original chat skips a new issue if it already received the posting confirmation. Daily digests cover the previous day and skip quiet days. Failed deliveries retry only unsent parts; unsubscribing clears pending notices. A failing check is reported once, then again on recovery. Private checks require read access to Actions; other notices continue without it.
+
+**Docs**: answers come from Markdown files, the wiki and the last 20 releases. When an answer cannot cite its sources, only the closest sections are listed. The first question after an hour starts a background refresh of changed files. Public repositories are on by default. Enable private repositories for each chat on the Docs page: everyone in that chat can ask. Grant access again after a public repository goes private, when migrating a repository-wide grant or after unlinking and relinking a chat. Only public wiki pages reachable from the home page or sidebar are read.
+
+**What is sent**: for issues, with consent, the model may receive masked text, log excerpts and up to four previews. For docs, it may receive the question and matching excerpts available to that chat. Draft title keywords are sent to GitHub for duplicate searches only after consent to publish. The confirmed title, body and selected files go to GitHub. Drafts stay on your server. Original messages and media are removed after posting or dropping a draft. Unsubmitted drafts expire after 30 days.
 
 **Limits**: Telegram lets bots download files up to 20 MB. GitHub accepts images up to 10 MB, and videos up to 10 MB or 100 MB on paid plans. Uploads use the same endpoint as [GitHub CLI `--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli). GitHub has not documented it, and uploaded files can't be deleted. GitHub Enterprise Server is not supported.
 

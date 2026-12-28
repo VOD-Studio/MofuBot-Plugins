@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
 )
@@ -44,6 +47,20 @@ type hub struct {
 	searches       []string
 	requests       int
 	beforeRepo     func()
+	// talk 是 issue 下面的评论。
+	talk          map[string][]gh.Issue
+	releases      []gh.Release
+	runs          []gh.Run
+	actionsStatus int
+	// down 表示搜索暂时用不了。
+	down bool
+	// found 按搜索条件里的词返回数量。
+	found map[string]int
+	// files 是仓库里的文件，wiki 是 Wiki 的页面，blobs 数下载了几次。
+	files, wiki map[string]string
+	blobs       int
+	// since 是上次从什么时候看起，query 是上次搜的条件。
+	since, query string
 	*httptest.Server
 }
 
@@ -61,7 +78,7 @@ func newHub(t *testing.T) *hub {
 		if h.beforeRepo != nil {
 			h.beforeRepo()
 		}
-		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "permissions": map[string]bool{"push": true}})
+		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "has_wiki": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
 	})
 	mux.HandleFunc("GET /repos/o/app/contents/.github/ISSUE_TEMPLATE", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, []map[string]any{{"name": "bug_report.yml", "type": "file"}, {"name": "config.yml", "type": "file"}, {"name": "feature_request.yml", "type": "file"}})
@@ -84,8 +101,18 @@ func newHub(t *testing.T) *hub {
 	mux.HandleFunc("GET /repos/o/app/issues", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if since := r.URL.Query().Get("since"); since != "" { // 从旧到新分页
+			h.since = since
+			from, _ := time.Parse(time.RFC3339, since)
+			list := slices.DeleteFunc(slices.Clone(h.issues), func(v gh.Issue) bool { return v.Updated.Before(from) })
+			slices.SortStableFunc(list, func(a, b gh.Issue) int { return a.Updated.Compare(b.Updated) })
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			reply(w, list[min(len(list), (page-1)*100):min(len(list), page*100)])
+			return
+		}
 		if page, _ := strconv.Atoi(r.URL.Query().Get("page")); page > 0 {
-			reply(w, h.issues[min(len(h.issues), (page-1)*100):min(len(h.issues), page*100)])
+			size, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+			reply(w, h.issues[min(len(h.issues), (page-1)*size):min(len(h.issues), page*size)])
 			return
 		}
 		reply(w, h.issues)
@@ -100,11 +127,87 @@ func newHub(t *testing.T) *hub {
 		}
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PATCH /repos/o/app/issues/{n}", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		h.searches = append(h.searches, r.URL.Query().Get("q"))
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		n, _ := strconv.Atoi(r.PathValue("n"))
+		i := slices.IndexFunc(h.issues, func(v gh.Issue) bool { return v.Number == n })
+		h.issues[i].State, h.issues[i].Reason = in["state"], in["state_reason"]
+		reply(w, h.issues[i])
+	})
+	mux.HandleFunc("GET /repos/o/app/issues/{n}/comments", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		list, page := h.talk[r.PathValue("n")], 1
+		if v := r.URL.Query().Get("page"); v != "" {
+			page, _ = strconv.Atoi(v)
+		}
+		reply(w, list[min(len(list), (page-1)*100):min(len(list), page*100)])
+	})
+	mux.HandleFunc("GET /repos/o/app/releases", func(w http.ResponseWriter, _ *http.Request) { reply(w, h.releases) })
+	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) { reply(w, gh.User{Login: "mofu-bot"}) })
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		if h.down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		h.mu.Lock()
+		h.query = r.URL.Query().Get("q")
+		h.searches = append(h.searches, h.query)
+		h.mu.Unlock()
+		for k, n := range h.found {
+			if strings.Contains(r.URL.Query().Get("q"), k) {
+				reply(w, map[string]any{"total_count": n, "items": h.issues[:1]})
+				return
+			}
+		}
 		reply(w, map[string]any{"items": []gh.Issue{}})
+	})
+	mux.HandleFunc("GET /repos/o/app/git/trees/dev", func(w http.ResponseWriter, _ *http.Request) {
+		out := []gh.File{}
+		for name, text := range h.files {
+			out = append(out, gh.File{Path: name, Type: "blob", SHA: hex.EncodeToString([]byte(name + text)), Size: int64(len(text))})
+		}
+		reply(w, map[string]any{"tree": out})
+	})
+	mux.HandleFunc("GET /repos/o/app/git/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.blobs++
+		h.mu.Unlock()
+		for name, text := range h.files {
+			if hex.EncodeToString([]byte(name+text)) == r.PathValue("sha") {
+				reply(w, map[string]any{"content": []byte(text)})
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /wiki/o/app/{page}", func(w http.ResponseWriter, r *http.Request) {
+		text, ok := h.wiki[strings.TrimSuffix(r.PathValue("page"), ".md")]
+		if r.Header.Get("Authorization") != "" {
+			t.Error("取 Wiki 不该带令牌")
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, text)
+	})
+	mux.HandleFunc("GET /repos/o/app/actions/runs", func(w http.ResponseWriter, r *http.Request) {
+		if h.actionsStatus != 0 {
+			w.WriteHeader(h.actionsStatus)
+			return
+		}
+		if r.URL.Query().Get("branch") != "dev" {
+			t.Error("看错了分支：" + r.URL.RawQuery)
+		}
+		if r.URL.Query().Get("created") == "" {
+			t.Error("没有说从什么时候算起，会一直翻到最早的")
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		reply(w, map[string]any{"workflow_runs": h.runs[min(len(h.runs), (page-1)*100):min(len(h.runs), page*100)]})
 	})
 	mux.HandleFunc("POST /repos/o/app/issues", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
@@ -133,6 +236,14 @@ func newHub(t *testing.T) *hub {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.comments = append(h.comments, r.PathValue("n")+"|"+in.Body)
+		if h.lose {
+			h.lose = false
+			if h.talk == nil {
+				h.talk = map[string][]gh.Issue{}
+			}
+			h.talk[r.PathValue("n")] = append(h.talk[r.PathValue("n")], gh.Issue{Body: in.Body, Created: start})
+			panic(http.ErrAbortHandler)
+		}
 		w.WriteHeader(http.StatusCreated)
 		reply(w, map[string]string{"html_url": "https://github.com/o/app/issues/7#issuecomment-1"})
 	})
@@ -162,6 +273,19 @@ func (h *hub) count() int {
 	return len(h.issues)
 }
 
+// written 列出发出去的评论。
+func (h *hub) written() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.comments)
+}
+
+func (h *hub) downloads() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.blobs
+}
+
 // group 是假的群。
 type group struct {
 	mu       sync.Mutex
@@ -174,9 +298,17 @@ type group struct {
 	model   func(plugin.HostGenerateParams) string
 	prompts []string
 	images  [][]string
+	// shy 表示机器人不能私聊别人。
+	shy        bool
+	extraRooms []plugin.ChatRoom
+	failSend   func(plugin.ChatSendParams) bool
+	failEdit   bool
 }
 
-var room = plugin.RoomRef{SiteID: "s", RoomID: "telegram:-1001"}
+var (
+	room    = plugin.RoomRef{SiteID: "s", RoomID: "telegram:-1001"}
+	private = plugin.RoomRef{SiteID: "s", RoomID: "telegram:1"}
+)
 
 func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any, error) {
 	g.mu.Lock()
@@ -196,6 +328,17 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 			out = append(out, m)
 		}
 		return out, nil
+	case plugin.MethodHostChatPeople:
+		var in plugin.ChatPeopleParams
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, err
+		}
+		for _, m := range g.messages {
+			if m.Room == in.Room && m.Sender.ID == in.ID {
+				return []plugin.ChatPerson{m.Sender}, nil
+			}
+		}
+		return []plugin.ChatPerson{}, nil
 	case plugin.MethodHostChatMedia:
 		var in plugin.ChatMediaParams
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -208,6 +351,12 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, err
 		}
+		if in.Person != "" && g.shy {
+			return nil, errShy
+		}
+		if g.failSend != nil && g.failSend(in) {
+			return nil, errors.New("消息没有发出去")
+		}
 		g.sent = append(g.sent, in)
 		return plugin.ChatSent{Room: in.Room, MessageID: strconv.Itoa(900 + len(g.sent))}, nil
 	case plugin.MethodHostChatEdit:
@@ -215,10 +364,15 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, err
 		}
+		if g.failEdit {
+			return nil, errors.New("消息没有更新")
+		}
 		g.edits = append(g.edits, in)
 		return struct{}{}, nil
+	case plugin.MethodHostScheduleSet:
+		return plugin.ScheduleEntry{}, nil
 	case plugin.MethodHostChatRooms:
-		return []plugin.ChatRoom{{RoomRef: room, Name: "用户群", Platform: "telegram"}}, nil
+		return append([]plugin.ChatRoom{{RoomRef: room, Name: "用户群", Platform: "Telegram"}, {RoomRef: private, Name: "站长", Platform: "Telegram", Direct: true}}, g.extraRooms...), nil
 	case plugin.MethodHostGenerate:
 		var in plugin.HostGenerateParams
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -237,8 +391,10 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 var start = time.Date(2026, 12, 28, 6, 0, 0, 0, time.UTC) // 上海 14:00
 
 func said(id int, who, text string) plugin.ChatMessage {
-	return plugin.ChatMessage{ID: strconv.Itoa(id), Room: room, RoomName: "用户群", Text: text, SentAt: start.Unix() + int64(id)*10,
-		Sender: plugin.ChatPerson{ID: "telegram:" + who, Name: who}}
+	return plugin.ChatMessage{
+		ID: strconv.Itoa(id), Room: room, RoomName: "用户群", Text: text, SentAt: start.Unix() + int64(id)*10,
+		Sender: plugin.ChatPerson{ID: "telegram:" + who, Name: who},
+	}
 }
 
 type bench struct {
@@ -248,6 +404,10 @@ type bench struct {
 	group *group
 	room  *plugintest.Room
 	desk  *issue.Desk
+	track *follow.Follow
+	docs  *docs.Library
+	now   time.Time
+	store string
 }
 
 func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
@@ -256,9 +416,11 @@ func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 	b.room = plugintest.NewRoom(t)
 	b.room.RoomRef = room
 	client := gh.New("token")
-	client.API, client.Uploads = b.hub.URL, b.hub.URL
-	b.desk = &issue.Desk{GitHub: client, Now: func() time.Time { return start.Add(20 * time.Minute) }}
-	b.Session = plugintest.Start(t, newPlugin(b.desk), plugintest.Options{Host: b.group.host})
+	client.API, client.Uploads, client.Raw = b.hub.URL, b.hub.URL, b.hub.URL
+	b.now = start.Add(20 * time.Minute)
+	b.desk, b.track, b.docs = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}, &docs.Library{}
+	b.store = t.TempDir()
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track, b.docs), plugintest.Options{Host: b.group.host, StoreDir: b.store})
 	b.act("add", nil, map[string]any{"repo": "https://github.com/o/app"})
 	b.act("rules", nil, map[string]any{"room:s|telegram:-1001": []any{"o/app"}, "who": "everyone", "ask": true})
 	return b
@@ -277,6 +439,8 @@ func (b *bench) act(action string, args, form map[string]any) ui.Reply {
 	if err != nil {
 		b.Fatalf("%s：%v", action, err)
 	}
+	b.track.Wait()
+	b.docs.Wait()
 	return out
 }
 
@@ -317,12 +481,15 @@ func (b *bench) page(path string) string {
 
 func (b *bench) command(m plugin.ChatMessage) string {
 	b.Helper()
+	name, args, _ := strings.Cut(strings.TrimPrefix(m.Text, "/"), " ")
 	who := plugin.Scope{SiteID: "s", Room: true, RoomID: room.RoomID, Owner: "room:x", Speaker: m.Sender.ID, Message: &m}
-	out, err := b.Command(b.T.Context(), who, "issue", strings.TrimSpace(strings.TrimPrefix(m.Text, "/issue")))
+	out, err := b.Command(b.T.Context(), who, name, strings.TrimSpace(args))
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.desk.Wait()
+	b.track.Wait()
+	b.docs.Wait()
 	return out.Text
 }
 
@@ -343,6 +510,8 @@ func (b *bench) press(who, data string, manage bool) string {
 		b.Fatal(err)
 	}
 	b.desk.Wait()
+	b.track.Wait()
+	b.docs.Wait()
 	return out.Toast
 }
 
@@ -446,6 +615,8 @@ func TestWholeWay(t *testing.T) {
 		t.Fatalf("%v %v", out, err)
 	}
 	b.desk.Wait()
+	b.track.Wait()
+	b.docs.Wait()
 	b.press("张三三", "model", false)
 	b.press("张三三", "ok", false)
 	d = b.only()
@@ -656,8 +827,8 @@ func TestAddToExisting(t *testing.T) {
 	if d := b.only(); d.State != issue.Posted || d.Number != 7 {
 		t.Fatalf("%s %s", d.State, d.Note)
 	}
-	if len(b.hub.comments) != 1 || !strings.HasPrefix(b.hub.comments[0], "7|### 复现步骤与现象\n\n步骤") || strings.Contains(b.hub.comments[0], "No response") {
-		t.Errorf("%q", b.hub.comments)
+	if len(b.hub.written()) != 1 || !strings.HasPrefix(b.hub.written()[0], "7|### 复现步骤与现象\n\n步骤") || strings.Contains(b.hub.written()[0], "No response") {
+		t.Errorf("%q", b.hub.written())
 	}
 }
 

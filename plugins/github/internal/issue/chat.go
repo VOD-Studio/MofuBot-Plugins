@@ -44,7 +44,7 @@ func (d *Desk) Command(ctx context.Context, args string, s plugin.Scope) (plugin
 	if set.Who == Managers && !m.Sender.Manage {
 		return say("只有群管理员可以整理 issue。")
 	}
-	repo, args := choice(repos, strings.TrimSpace(args))
+	repo, args := Choice(repos, strings.TrimSpace(args))
 	from, to, ranged := period(args, d.Now().In(d.zone))
 	if m.ReplyTo == "" && !ranged && args == "" && len(m.Attachments) == 0 {
 		return say(Usage)
@@ -112,8 +112,8 @@ func (d *Desk) Command(ctx context.Context, args string, s plugin.Scope) (plugin
 	return say(fmt.Sprintf("收到，正在收集 %s 的 issue 草稿。允许发给模型整理和同意公开是两回事，请看群里的确认卡。", repo))
 }
 
-// choice 从参数里认出仓库名，群里只有一个仓库或没有写时用第一个。
-func choice(repos []string, args string) (repo, rest string) {
+// Choice 从参数里认出仓库名，群里只有一个仓库或没有写时用第一个。
+func Choice(repos []string, args string) (repo, rest string) {
 	word, rest, _ := strings.Cut(args, " ")
 	for _, r := range repos {
 		_, short, _ := strings.Cut(r, "/")
@@ -274,10 +274,10 @@ func short(f form.Field) string {
 		for _, o := range f.Options {
 			names = append(names, o.Label)
 		}
-		return clip(strings.Join(names, " / "), 80)
+		return Clip(strings.Join(names, " / "), 80)
 	}
 	line, _, _ := strings.Cut(f.Hint, "\n")
-	return clip(line, 60)
+	return Clip(line, 60)
 }
 
 // post 在群里回复那条消息。发不出去只记日志，草稿在后台仍然能处理。
@@ -296,14 +296,11 @@ func (d *Desk) show(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	text, buttons := v.card()
 	if v.Card != "" {
-		err := d.host.ChatEdit(ctx, plugin.ChatEditParams{Room: v.Room, MessageID: v.Card, Text: text, Mentions: v.mentions(), Buttons: buttons})
-		if err != nil {
-			slog.Warn("没有更新群里的消息", "draft", id, "error", err)
-		}
+		d.editCard(ctx, &v)
 		return nil
 	}
+	text, buttons := v.card()
 	card := d.post(ctx, &v, text, buttons)
 	if card == "" {
 		return nil
@@ -313,6 +310,15 @@ func (d *Desk) show(ctx context.Context, id string) error {
 	}
 	_, err = d.Edit(ctx, id, func(x *Draft) error { x.Card = card; return nil })
 	return err
+}
+
+func (d *Desk) editCard(ctx context.Context, v *Draft) bool {
+	text, buttons := v.card()
+	if err := d.host.ChatEdit(ctx, plugin.ChatEditParams{Room: v.Room, MessageID: v.Card, Text: text, Mentions: v.mentions(), Buttons: buttons}); err != nil {
+		slog.Warn("没有更新群里的消息", "draft", v.ID, "error", err)
+		return false
+	}
+	return true
 }
 
 // Message 接住群友对那条消息的回复，其他消息不管。

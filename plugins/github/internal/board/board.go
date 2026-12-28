@@ -13,17 +13,23 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
 )
 
 const pageSize = 30
 
 // Board 是后台的界面。
 type Board struct {
-	Desk *issue.Desk
-	Zone *time.Location
+	Desk   *issue.Desk
+	Follow *follow.Follow
+	Notice *notice.Notice
+	Docs   *docs.Library
+	Zone   *time.Location
 }
 
 // Handler 返回要登记的界面。
@@ -35,6 +41,8 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	l := lang(r.Lang)
 	v := ui.View{Nav: []ui.NavItem{
 		{Label: l.t("草稿", "Drafts", "下書き"), To: "/", Icon: "list"},
+		{Label: l.t("通知", "Notices", "通知"), To: "/notices", Icon: "bell"},
+		{Label: l.t("文档问答", "Docs", "文書 Q&A"), To: "/docs", Icon: "bookmark"},
 		{Label: l.t("仓库和群", "Repositories and chats", "リポジトリとグループ"), To: "/settings", Icon: "sliders"},
 	}}
 	var err error
@@ -42,6 +50,10 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	switch {
 	case parts[0] == "settings":
 		v.Children, err = b.settings(ctx, l)
+	case parts[0] == "notices":
+		v.Children, err = b.notices(ctx, l)
+	case parts[0] == "docs":
+		v.Children, err = b.docs(ctx, l)
 	case parts[0] == "draft" && len(parts) == 2:
 		v.Children, err = b.draft(ctx, l, parts[1])
 	case parts[0] == "draft" && len(parts) == 4 && parts[2] == "media":
@@ -692,6 +704,7 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 		ui.Text{Style: "note", Text: l.t("选了仓库的群才能用 /issue。选了几个时，默认用最上面的，也可以写 /issue 仓库名。", "Only chats with a repository can use /issue. With several, the first is the default, or write /issue and the repository name.", "リポジトリを選んだグループだけが /issue を使えます。複数あるときは一番上が既定で、/issue のあとにリポジトリ名も書けます。")})
 
 	rooms, err := b.Desk.Rooms(ctx)
+	rooms = slices.DeleteFunc(rooms, func(r plugin.ChatRoom) bool { return r.Direct })
 	fields := ui.Nodes{}
 	switch {
 	case err != nil:
@@ -720,8 +733,28 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 			Key: "ask", Kind: "boolean", Label: l.t("公开之前先问本人", "Ask people before their words become public", "公開する前に本人に聞く"), Value: !set.Quiet,
 			Help: l.t("这只决定公开提交前要不要询问，不能代替模型授权。私有仓库后来转为公开时仍会重新确认。", "This only controls whether to ask before posting to a public repository. Model permission is separate. A private repository becoming public always requires consent.", "公開リポジトリへの投稿前に同意を求める設定です。モデルへの送信とは別です。非公開から公開に変わるときは必ず同意を求めます。"),
 		},
+		ui.Field{
+			Key: "manage", Kind: "boolean", Label: l.t("群管理员可以在群里评论、关闭和重新打开 issue", "Chat admins can comment on, close and reopen issues", "グループの管理者が issue にコメント、クローズ、再オープンできる"), Value: !set.Locked,
+			Help: l.t("都用令牌的账号操作。评论发表之前会先给他看一遍。", "Everything is done as the token's account. A comment is shown for confirmation before it is posted.", "すべてトークンのアカウントで行います。コメントは投稿前に確認が出ます。"),
+		},
+		ui.Field{
+			Key: "tell", Kind: "boolean", Label: l.t("有进展时告诉反馈的人", "Tell people when their issue moves", "進展があったら報告した人に知らせる"), Value: !set.Silent, Note: b.schedule(ctx, l),
+			Help: l.t("维护者回复、关闭、重新打开，或正式版说明明确提到修复时私聊提醒。只有公开仓库可以改在原群提醒。", "Sends a private message for maintainer replies, closure, reopening and explicit fixes in stable release notes. Only public repositories allow a fallback to the original chat.", "メンテナーの返信、クローズ、再オープン、正式版で明記された修正を個別に通知します。公開リポジトリに限り元のグループにも通知できます。"),
+		},
 		ui.Button{ID: "keep", Label: l.t("保存", "Save", "保存"), Look: "primary", Action: ui.Action{Do: "rules", Form: "rules"}})
 	return append(out, ui.Form{ID: "rules", Submit: &ui.Action{Do: "rules"}, Children: fields}), nil
+}
+
+// schedule 在没有定时权限时说明怎么办。
+func (b *Board) schedule(ctx context.Context, l lang) string {
+	if b.Follow.Arrange(ctx) == nil {
+		return ""
+	}
+	return l.unscheduled()
+}
+
+func (l lang) unscheduled() string {
+	return l.t("要先在插件的权限里允许“定时任务”。", "Allow scheduled tasks in the plugin's permissions first.", "先にプラグインの権限で定期実行を許可してください。")
 }
 
 // check 说明一个仓库能不能用。
@@ -796,7 +829,7 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 		})
 	case "remove":
 		repo, _ := r.Args["repo"].(string)
-		return done, b.Desk.Change(ctx, func(s *issue.Settings) error {
+		return done, b.Docs.Change(ctx, func(s *issue.Settings) error {
 			s.Repos = slices.DeleteFunc(s.Repos, func(v string) bool { return v == repo })
 			for k, v := range s.Rooms {
 				if v = slices.DeleteFunc(v, func(v string) bool { return v == repo }); len(v) == 0 {
@@ -805,10 +838,12 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 					s.Rooms[k] = v
 				}
 			}
+			s.Notices = slices.DeleteFunc(s.Notices, func(v issue.Notice) bool { return v.Repo == repo })
+			delete(s.Answers, repo)
 			return nil
 		})
 	case "rules":
-		return done, b.Desk.Change(ctx, func(s *issue.Settings) error {
+		return done, b.Docs.Change(ctx, func(s *issue.Settings) error {
 			if s.Rooms == nil {
 				s.Rooms = map[string][]string{}
 			}
@@ -834,11 +869,19 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 			if who, _ := r.Form["who"].(string); who == issue.Managers || who == issue.Everyone {
 				s.Who = who
 			}
-			if ask, ok := r.Form["ask"].(bool); ok {
-				s.Quiet = !ask
+			for key, off := range map[string]*bool{"ask": &s.Quiet, "manage": &s.Locked, "tell": &s.Silent} {
+				if on, ok := r.Form[key].(bool); ok {
+					*off = !on
+				}
 			}
 			return nil
 		})
+	}
+	if out, ok, err := b.actNotice(ctx, l, r); ok {
+		return out, err
+	}
+	if out, ok, err := b.actDocs(ctx, l, r); ok {
+		return out, err
 	}
 	return ui.Reply{}, errors.New(l.t("没有这个操作", "Unknown action", "この操作はありません"))
 }

@@ -87,6 +87,8 @@ type Draft struct {
 
 	Number int    `json:"number,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// Receipt 只在原群成功收到提交结果后记录。
+	Receipt bool `json:"receipt,omitempty"`
 }
 
 // Party 是话被收进来的一个人。
@@ -218,10 +220,11 @@ func (d *Draft) mask(s string) string {
 
 // heading 让标题只有一行，不超过 GitHub 的上限。
 func heading(s string) string {
-	return clip(strings.Join(strings.Fields(s), " "), 200)
+	return Clip(strings.Join(strings.Fields(s), " "), 200)
 }
 
-func clip(s string, n int) string {
+// Clip 截短文字，n 是最多几个字。
+func Clip(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"
 	}

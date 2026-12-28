@@ -12,11 +12,13 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/redact"
 )
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
@@ -64,15 +66,16 @@ func Refused(err error) bool {
 // Client 用一个令牌访问 GitHub。令牌为空时只能读公开仓库。
 type Client struct {
 	Token string
-	// API 和 Uploads 只在测试里改。
-	API, Uploads string
-	HTTP         *http.Client
+	// API、Uploads 和 Raw 只在测试里改。
+	API, Uploads, Raw string
+	HTTP              *http.Client
 }
 
 // New 返回连接 github.com 的 Client。
 func New(token string) *Client {
 	return &Client{
 		Token: strings.TrimSpace(token), API: "https://api.github.com", Uploads: "https://uploads.github.com",
+		Raw: "https://raw.githubusercontent.com",
 		HTTP: &http.Client{
 			Timeout: 3 * time.Minute, // 上传视频比较慢，其他请求由 ctx 限制
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -181,6 +184,9 @@ type Repo struct {
 	Private   bool   `json:"private"`
 	Archived  bool   `json:"archived"`
 	HasIssues bool   `json:"has_issues"`
+	HasWiki   bool   `json:"has_wiki"`
+	// Branch 是默认分支。
+	Branch string `json:"default_branch"`
 	// Permissions 没有令牌时为空。上传图片要 Push，贴标签也要。
 	Permissions struct {
 		Push   bool `json:"push"`
@@ -269,10 +275,24 @@ type Issue struct {
 	State  string `json:"state"`
 	URL    string `json:"html_url"`
 	Body   string `json:"body"`
-
-	Created time.Time `json:"created_at"`
+	// Reason 是关闭的原因：completed、not_planned 或 duplicate。
+	Reason   string    `json:"state_reason"`
+	Comments int       `json:"comments"`
+	Created  time.Time `json:"created_at"`
+	Updated  time.Time `json:"updated_at"`
+	Closed   time.Time `json:"closed_at"`
+	Labels   []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	User User `json:"user"`
 	// Pull 不为空时其实是 PR。
 	Pull *struct{} `json:"pull_request"`
+}
+
+// User 是 GitHub 上的一个账号，Type 是 User、Bot 或 Organization。
+type User struct {
+	Login string `json:"login"`
+	Type  string `json:"type"`
 }
 
 // Recent 列出最近新建的 issue，新的在前。
@@ -310,13 +330,13 @@ func (c *Client) Newest(ctx context.Context, repo string, after time.Time) (out 
 	return out, true, nil
 }
 
-// Search 在标题里找 issue。text 整个当作一个词，不能带进别的搜索条件。
+// Search 在标题里找 issue，text 里空格分开的词都要有。每个词加上引号，不能带进别的搜索条件。
 func (c *Client) Search(ctx context.Context, repo, text string) ([]Issue, error) {
-	text = strings.Join(strings.Fields(strings.NewReplacer(`"`, " ", `\`, " ").Replace(text)), " ")
-	if text == "" {
+	terms := strings.Fields(strings.NewReplacer(`"`, " ", `\`, " ").Replace(text))
+	if len(terms) == 0 {
 		return nil, nil
 	}
-	q := url.Values{"q": {`repo:` + repo + ` is:issue in:title "` + text + `"`}, "per_page": {"20"}}
+	q := url.Values{"q": {`repo:` + repo + ` is:issue in:title "` + strings.Join(terms, `" "`) + `"`}, "per_page": {"20"}}
 	var out struct{ Items []Issue }
 	err := c.get(ctx, "/search/issues?"+q.Encode(), &out)
 	return out.Items, err
@@ -332,6 +352,173 @@ func (c *Client) Get(ctx context.Context, repo string, number int) (v Issue, err
 	}
 	return v, nil
 }
+
+// Listed 按条件列出 issue，新的在前。more 表示还有下一页，因为 GitHub 把 PR 也混在里面，一页可能不满。
+func (c *Client) Listed(ctx context.Context, repo, state string, page, size int) (out []Issue, more bool, err error) {
+	var list []Issue
+	if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=%s&sort=created&direction=desc&per_page=%d&page=%d", repo, state, size, page), &list); err != nil {
+		return nil, false, err
+	}
+	return slices.DeleteFunc(list, func(v Issue) bool { return v.Pull != nil }), len(list) == size, nil
+}
+
+// Changed 列出 since 之后有变化的 issue 和 PR，旧的在前，一次最多 300 个。more 表示后面还有。
+func (c *Client) Changed(ctx context.Context, repo string, since time.Time) (out []Issue, more bool, err error) {
+	for page := 1; page <= 3; page++ {
+		var list []Issue
+		if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=all&sort=updated&direction=asc&per_page=100&page=%d&since=%s", repo, page, url.QueryEscape(since.UTC().Format(time.RFC3339))), &list); err != nil {
+			return nil, false, err
+		}
+		out = append(out, list...)
+		if len(list) < 100 {
+			return out, false, nil
+		}
+	}
+	return out, true, nil
+}
+
+// SetState 关闭或重新打开一个 issue。reason 只在关闭时用，completed 或 not_planned。
+func (c *Client) SetState(ctx context.Context, repo string, number int, state, reason string) (v Issue, err error) {
+	in := map[string]string{"state": state}
+	if state == "closed" {
+		in["state_reason"] = reason
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return v, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return v, c.do(ctx, http.MethodPatch, fmt.Sprintf("%s/repos/%s/issues/%d", c.API, repo, number), raw, "application/json", &v)
+}
+
+// Release 是一个发布的版本。
+type Release struct {
+	Tag        string    `json:"tag_name"`
+	Name       string    `json:"name"`
+	Body       string    `json:"body"`
+	URL        string    `json:"html_url"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
+	Published  time.Time `json:"published_at"`
+}
+
+var fourPartVersion = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+){3}$`)
+
+// ForChat 保留完整的四段版本号。网址也包含标签，命中隐私规则时改发仓库的发布列表。
+func (r Release) ForChat(repo string) (tag, link string) {
+	if !fourPartVersion.MatchString(r.Tag) && redact.Text(r.Tag) != r.Tag {
+		return "［已隐藏标签］", "https://github.com/" + repo + "/releases"
+	}
+	return r.Tag, r.URL
+}
+
+// Releases 列出最近发布的版本，新的在前，不含草稿。
+func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
+	var out []Release
+	err := c.get(ctx, "/repos/"+repo+"/releases?per_page=100", &out)
+	return slices.DeleteFunc(out, func(r Release) bool { return r.Draft || r.Published.IsZero() }), err
+}
+
+// Run 是一次 Actions 运行。
+type Run struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	Title      string    `json:"display_title"`
+	URL        string    `json:"html_url"`
+	Event      string    `json:"event"`
+	Conclusion string    `json:"conclusion"`
+	Updated    time.Time `json:"updated_at"`
+}
+
+// Failed 表示没有通过。取消和跳过的既不算通过，也不算失败。
+func (r Run) Failed() bool {
+	return r.Conclusion == "failure" || r.Conclusion == "timed_out" || r.Conclusion == "startup_failure"
+}
+
+// Runs 列出一个分支上 since 以后开始、已经结束的运行，新的在前。无法读取时返回错误。
+func (c *Client) Runs(ctx context.Context, repo, branch string, since time.Time) ([]Run, error) {
+	var all []Run
+	q := url.Values{"branch": {branch}, "status": {"completed"}, "created": {">=" + since.UTC().Format(time.RFC3339)}, "per_page": {"100"}, "exclude_pull_requests": {"true"}}
+	for page := 1; page <= 10; page++ { // 带条件时 GitHub 最多给 1000 个
+		var out struct {
+			Runs []Run `json:"workflow_runs"`
+		}
+		q.Set("page", strconv.Itoa(page))
+		if err := c.get(ctx, "/repos/"+repo+"/actions/runs?"+q.Encode(), &out); err != nil {
+			return nil, err
+		}
+		if all = append(all, out.Runs...); len(out.Runs) < 100 {
+			break
+		}
+	}
+	// 复刻仓库里同名的分支也会列出来，只要推送、定时和手动触发的。
+	return slices.DeleteFunc(all, func(r Run) bool { return strings.HasPrefix(r.Event, "pull_request") }), nil
+}
+
+// Count 按 GitHub 的搜索条件数 issue 和 PR，并返回最前面的几个。
+func (c *Client) Count(ctx context.Context, repo, filter string) (total int, list []Issue, err error) {
+	var out struct {
+		Total int `json:"total_count"`
+		Items []Issue
+	}
+	q := url.Values{"q": {"repo:" + repo + " " + filter}, "per_page": {"5"}}
+	err = c.get(ctx, "/search/issues?"+q.Encode(), &out)
+	return out.Total, out.Items, err
+}
+
+// File 是仓库里的一个文件，SHA 不变时内容也不变。
+type File struct {
+	Path string `json:"path"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+	Size int64  `json:"size"`
+}
+
+// Files 列出一个分支上的全部文件。仓库特别大时 GitHub 只给一部分。
+func (c *Client) Files(ctx context.Context, repo, branch string) ([]File, error) {
+	var out struct{ Tree []File }
+	err := c.get(ctx, "/repos/"+repo+"/git/trees/"+url.PathEscape(branch)+"?recursive=1", &out)
+	return slices.DeleteFunc(out.Tree, func(f File) bool { return f.Type != "blob" }), err
+}
+
+// Blob 读一个文件的内容。
+func (c *Client) Blob(ctx context.Context, repo, sha string) ([]byte, error) {
+	var out struct{ Content []byte }
+	return out.Content, c.get(ctx, "/repos/"+repo+"/git/blobs/"+sha, &out)
+}
+
+// WikiPage 读公开仓库 Wiki 的一页，没有时返回空。GitHub 没有给 Wiki 的接口，这里取它公开的原文，不带令牌。
+func (c *Client) WikiPage(ctx context.Context, repo, page string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Raw+"/wiki/"+repo+"/"+url.PathEscape(page)+".md", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "MofuBot-Plugins (github)")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("%w：%s", ErrOffline, reason(err))
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", nil
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return "", ErrLimit
+	case resp.StatusCode != http.StatusOK:
+		return "", ErrOffline
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if err != nil {
+		return "", ErrOffline
+	}
+	return string(raw), nil
+}
+
+// Me 返回令牌是哪个账号的。
+func (c *Client) Me(ctx context.Context) (u User, err error) { return u, c.get(ctx, "/user", &u) }
 
 // NewIssue 是要新建的 issue。
 type NewIssue struct {
