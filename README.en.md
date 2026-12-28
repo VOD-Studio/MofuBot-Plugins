@@ -82,7 +82,7 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 
 - Issue forms and Markdown templates are filled in field by field, with their labels. The person who reported it is asked for missing required fields, up to three times. Version numbers and models nobody mentioned are left empty.
 - Subscription links, proxy nodes, keys, public IP addresses, emails, phone numbers and names are masked before the model sees them. Location data is removed from pictures and videos. Text and QR codes inside a picture can't be masked, so no picture is included until an admin ticks it.
-- For public repositories, people are asked whether their words can be used. If someone says no, their words and pictures are left out.
+- For public repositories, people are asked whether their words can be used. If someone says no, their words and pictures are left out. A draft can't be posted while someone hasn't answered: wait, or remove what they said in the admin panel. To skip asking, turn off "Ask people before their words become public" in the plugin's settings.
 - Issues with similar titles are listed, and you can add to one of them instead.
 - Possible vulnerabilities are held back, with a link to the repository's private reporting page.
 - Nothing is posted until an admin confirms. If the connection drops, trying again checks GitHub first, so it isn't posted twice.

@@ -49,6 +49,8 @@ func (l lang) fail(err error) string {
 		return l.t("还有必填的栏目没填", "Some required fields are empty", "必須の項目が残っています")
 	case errors.Is(err, issue.ErrPrivate):
 		return l.t("这像是安全问题，先确认能不能公开", "This looks like a security problem. Check whether it can be public first", "セキュリティの問題のようです。公開してよいか先に確認してください")
+	case errors.Is(err, issue.ErrConsent):
+		return l.t("还有人没同意公开，等他回答，或去掉他说的话", "Someone hasn't agreed yet. Wait for them, or remove what they said", "まだ同意していない人がいます。返事を待つか、その人の発言を外してください")
 	case errors.Is(err, issue.ErrBusy):
 		return l.t("正在处理，稍等一下", "Still working on it. Wait a moment", "処理中です。少しお待ちください")
 	case errors.Is(err, issue.ErrGone):
