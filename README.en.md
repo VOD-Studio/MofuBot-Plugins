@@ -38,6 +38,7 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 | Plugin | Try it | What you get |
 | --- | --- | --- |
 | [Daily Rhythm](plugins/rhythm) | Ask about today's plans in the morning, then check in that evening | A consistent day for the character, including sleep and occasional colds; integrates with behavior decisions and dynamic voice cues on MofuBot 0.2.27+. No command needed. |
+| [GitHub](#github) | Reply to a message with `/issue` | Turn what people report in a chat into GitHub issues, with pictures and videos. Follows the repository's templates, masks private details and posts after you confirm in the admin panel. Needs MofuBot 0.2.35+ and a Telegram group. |
 | [Anime Tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress, public Bilibili posts and optional scheduled push alerts in a single plugin. |
 | [Meme Wiki](plugins/meme) | Say "奇变偶不变" directly or `/meme 四川芬达` | Direct call-and-response replies, room-isolated custom catchphrases taught by site admins, natural overheard boosts on MofuBot 0.2.27+ and Chinese slang lookups. |
 | [Daily Check-in](plugins/checkin) | `/checkin`, `/rank`, `/stamps` | Daily check-in points, room leaderboard and monthly stamp calendar. Works offline. |
@@ -55,6 +56,38 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 | [Daily Line](plugins/hitokoto) | `/hitokoto` | A new line at midnight. Separate custom entries with `\|`. Works offline. |
 
 The sample `toolbox` plugin remains [bundled with MofuBot](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件). On MofuBot 0.2.31+, existing installations of `cards`, `checkin`, `discover`, `meme`, `poll`, `quiz` and `raffle` upgrade seamlessly from this official list while keeping all settings and data.
+
+## GitHub
+
+Reply to a report in a chat and it becomes an issue draft, so nobody has to fill in the form again. Needs MofuBot 0.2.35 or later. The bot must be able to see group messages: turn off its privacy mode in @BotFather, or make it a group admin.
+
+**Setup**
+
+1. Add a GitHub token in the plugin settings. For a classic token choose `public_repo`, or `repo` for private repositories. For a fine-grained token allow read and write access to Issues and Contents. Issues are posted as this account, so a bot account is best.
+2. Open **Plugin apps → GitHub → Repositories and chats**, add a repository, then choose which chats use it. Other chats can't use `/issue`.
+
+**In the chat**
+
+| To | Do this |
+| --- | --- |
+| Draft from one message | Reply to it with `/issue`. Related messages, pictures, videos and log files within 10 minutes are included |
+| Draft from a period | `/issue 30m`, `/issue 2h` or `/issue 14:00-14:30`, up to 24 hours |
+| Write it yourself | `/issue Disconnects after switching networks`, also as a picture caption |
+| Pick a repository | `/issue name` when the chat has several. The first is the default |
+| Add missing details | Reply to the bot's message with text or pictures |
+
+**Before anything is posted**
+
+- Issue forms and Markdown templates are filled in field by field, with their labels. The person who reported it is asked for missing required fields, up to three times. Version numbers and models nobody mentioned are left empty.
+- Subscription links, proxy nodes, keys, public IP addresses, emails, phone numbers and names are masked before the model sees them. Location data is removed from pictures and videos. Text and QR codes inside a picture can't be masked, so no picture is included until an admin ticks it.
+- For public repositories, people are asked whether their words can be used. If someone says no, their words and pictures are left out.
+- Issues with similar titles are listed, and you can add to one of them instead.
+- Possible vulnerabilities are held back, with a link to the repository's private reporting page.
+- Nothing is posted until an admin confirms. If the connection drops, trying again checks GitHub first, so it isn't posted twice.
+
+**What is sent**: masked text and up to four pictures go to the model you configured. The confirmed title, body and ticked media go to GitHub. Drafts stay on your server. Their media is deleted once posted or dropped, and drafts left alone are deleted after 30 days.
+
+**Limits**: Telegram lets bots download files up to 20 MB. GitHub accepts images up to 10 MB, and videos up to 10 MB or 100 MB on paid plans. Uploads use the same endpoint as [GitHub CLI `--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli). GitHub has not documented it, and uploaded files can't be deleted. GitHub Enterprise Server is not supported.
 
 ## Anime Tracker
 
