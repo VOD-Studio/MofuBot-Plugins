@@ -81,11 +81,11 @@ Reply to a report in a chat and it becomes an issue draft, so nobody has to fill
 **Before anything is posted**
 
 - Issue forms and Markdown templates are filled in field by field, with their labels. The person who reported it is asked for missing required fields, up to three times. Version numbers and models nobody mentioned are left empty.
-- Subscription links, proxy nodes, keys, public IP addresses, emails, phone numbers and names are masked before the model sees them. Location data is removed from pictures and videos. Text and QR codes inside a picture can't be masked, so no picture is included until an admin ticks it.
-- For public repositories, people are asked whether their words can be used. If someone says no, their words and pictures are left out. A draft can't be posted while someone hasn't answered: wait, or remove what they said in the admin panel. To skip asking, turn off "Ask people before their words become public" in the plugin's settings.
+- Forwarded messages are excluded. Consent for model processing is separate from consent to publish. Admins can skip the model and edit by hand. New material requires fresh consent. Declined content is removed. A private repository going public requires renewed consent and review. Start a new `/issue` if an old draft has no verifiable consent history.
+- Subscription links, proxy nodes, keys, public IP addresses, emails, phone numbers and names in text are masked. Text and QR codes in pictures are not. Videos show only a cover image. WebM files retain their original metadata, possibly including location. Review originals before ticking individual attachments; none are selected by default.
 - Issues with similar titles are listed, and you can add to one of them instead.
 - Possible vulnerabilities are held back, with a link to the repository's private reporting page.
-- Nothing is posted until an admin confirms. If the connection drops, trying again checks GitHub first, so it isn't posted twice.
+- After admin confirmation, attachments are uploaded before the issue or comment is posted. Uploaded files can remain on GitHub even if posting fails. The plugin cannot retract them. Check each upload status before retrying. After a lost connection the plugin checks whether the issue was posted.
 
 **Follow-up**: with the scheduled tasks permission, posted issues are checked every 10 minutes. The reporter is notified about maintainer replies, closures and reopenings. A fix notice requires an issue closed as completed and a later stable release whose notes explicitly say it fixes that issue. Notifications stop when the reporter opts out, leaves the chat, the repository is unlinked, or 180 days have passed.
 

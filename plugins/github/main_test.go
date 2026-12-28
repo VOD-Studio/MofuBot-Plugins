@@ -56,6 +56,12 @@ func newHub(t *testing.T) *hub {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 	mux.HandleFunc("GET /repos/o/app", func(w http.ResponseWriter, _ *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.requests++
+		if h.beforeRepo != nil {
+			h.beforeRepo()
+		}
 		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "permissions": map[string]bool{"push": true}})
 	})
 	mux.HandleFunc("GET /repos/o/app/contents/.github/ISSUE_TEMPLATE", func(w http.ResponseWriter, _ *http.Request) {
@@ -174,6 +180,12 @@ func newHub(t *testing.T) *hub {
 		raw, _ := io.ReadAll(r.Body)
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		h.uploadAttempts = append(h.uploadAttempts, r.URL.Query().Get("name"))
+		if len(h.uploadAttempts) == h.rejectUpload {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			reply(w, map[string]any{"message": "Attachment rejected"})
+			return
+		}
 		h.uploads = append(h.uploads, r.URL.Query().Get("repository_id")+" "+r.URL.Query().Get("content_type")+" "+strconv.Itoa(len(raw)))
 		w.WriteHeader(http.StatusCreated)
 		reply(w, map[string]string{"url": fmt.Sprintf("https://github.com/user-attachments/assets/a%d", len(h.uploads))})
@@ -277,6 +289,7 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 			return nil, err
 		}
 		g.prompts = append(g.prompts, in.Prompt)
+		g.images = append(g.images, in.Images)
 		if g.model == nil {
 			return nil, errors.New("没有配模型")
 		}
@@ -320,13 +333,35 @@ func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 
 func (b *bench) act(action string, args, form map[string]any) ui.Reply {
 	b.Helper()
-	out, err := b.Act(b.T.Context(), plugin.UIRequest{UI: "github", Lang: "zh", Viewer: plugin.Viewer{Audience: plugin.ForAdmin}, Action: action, Args: args, Form: form})
+	if id, ok := args["id"].(string); ok && args["sheet"] == nil {
+		d := b.only()
+		if id != d.ID {
+			b.Fatalf("未知草稿 %s", id)
+		}
+		args = b.review(d, args)
+	}
+	out, err := b.request(action, args, form)
 	if err != nil {
 		b.Fatalf("%s：%v", action, err)
 	}
 	b.desk.Wait()
 	b.track.Wait()
 	return out
+}
+
+func (b *bench) request(action string, args, form map[string]any) (ui.Reply, error) {
+	b.Helper()
+	out, err := b.Act(b.T.Context(), plugin.UIRequest{UI: "github", Lang: "zh", Viewer: plugin.Viewer{Audience: plugin.ForAdmin}, Action: action, Args: args, Form: form})
+	b.desk.Wait()
+	return out, err
+}
+
+func (b *bench) review(d *issue.Draft, extra map[string]any) map[string]any {
+	args := map[string]any{"id": d.ID, "sheet": strconv.Itoa(d.Sheet)}
+	for k, v := range extra {
+		args[k] = v
+	}
+	return args
 }
 
 func (b *bench) page(path string) string {
@@ -374,13 +409,20 @@ func (b *bench) only() *issue.Draft {
 func (b *bench) press(who, data string, manage bool) string {
 	b.Helper()
 	d := b.only()
-	out, err := b.Press(b.T.Context(), b.room, d.Card, plugin.ChatPerson{ID: "telegram:" + who, Name: who, Manage: manage}, data+":"+d.ID)
+	out, err := b.Press(b.T.Context(), b.room, d.Card, plugin.ChatPerson{ID: "telegram:" + who, Name: who, Manage: manage}, b.button(d, data))
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.desk.Wait()
 	b.track.Wait()
 	return out.Toast
+}
+
+func (b *bench) button(d *issue.Draft, action string) string {
+	if action == "drop" {
+		return action + ":" + d.ID
+	}
+	return action + ":" + d.ID + ":" + strconv.Itoa(d.Material)
 }
 
 func picture(t *testing.T) []byte {
@@ -410,9 +452,13 @@ func story(t *testing.T) *bench {
 	}
 	ask := said(5, "赵六六", "/issue")
 	ask.ReplyTo = "1"
-	if got := b.command(ask); !strings.Contains(got, "正在整理") {
+	if got := b.command(ask); !strings.Contains(got, "确认卡") {
 		t.Fatal(got)
 	}
+	for _, name := range []string{"张三三", "李四四", "王五五"} {
+		b.press(name, "model", false)
+	}
+	b.press("王五五", "ok", false)
 	return b
 }
 
@@ -440,7 +486,7 @@ func TestWholeWay(t *testing.T) {
 		t.Errorf("查重：%+v", d.Similar)
 	}
 	card := b.group.sent[0]
-	if card.ReplyTo != "1" || !strings.Contains(card.Text, "ArkClash 版本") || !strings.Contains(card.Text, "<@telegram:张三三>") || strings.Contains(card.Text, "王五五") {
+	if card.ReplyTo != "1" || !strings.Contains(card.Text, "模型整理不等于同意公开") || !strings.Contains(card.Text, "<@telegram:张三三>") {
 		t.Fatalf("%+v", card)
 	}
 	if !strings.Contains(d.Note, "格式不支持") {
@@ -448,7 +494,7 @@ func TestWholeWay(t *testing.T) {
 	}
 
 	// 不相干的人点了没有用，本人同意以后才算。
-	if got := b.press("王五五", "ok", false); !strings.Contains(got, "没有用到") {
+	if got := b.press("旁观者", "ok", false); !strings.Contains(got, "没有用到") {
 		t.Error(got)
 	}
 	if got := b.press("王五五", "drop", false); !strings.Contains(got, "只有") || b.only().State != issue.Open {
@@ -477,7 +523,7 @@ func TestWholeWay(t *testing.T) {
 	if d.Values["version"] != "0.7.4" || len(d.Missing()) != 0 {
 		t.Fatalf("没有填上：%v", d.Values)
 	}
-	if last := b.group.sent[len(b.group.sent)-1]; last.ReplyTo != "7" || !strings.Contains(last.Text, "等管理员确认") {
+	if last := b.group.sent[len(b.group.sent)-1]; last.ReplyTo != "7" || !strings.Contains(last.Text, "分别确认") {
 		t.Error(last.Text)
 	}
 
@@ -556,8 +602,7 @@ func TestConsentComesFirst(t *testing.T) {
 	b := story(t)
 	id, form := complete(b, nil)
 	submit := func() error {
-		_, err := b.Act(t.Context(), plugin.UIRequest{UI: "github", Viewer: plugin.Viewer{Audience: plugin.ForAdmin}, Action: "submit", Args: map[string]any{"id": id}, Form: form})
-		b.desk.Wait()
+		_, err := b.request("submit", b.review(b.only(), nil), form)
 		return err
 	}
 	b.press("张三三", "ok", false)
@@ -589,11 +634,15 @@ func TestRefusalWhileBusy(t *testing.T) {
 		if strings.Contains(p.Prompt, "这样回答") {
 			if first {
 				first = false
-				out, err := b.Press(t.Context(), b.room, d.Card, plugin.ChatPerson{ID: "telegram:李四四", Name: "李四四"}, "no:"+d.ID)
+				now, err := b.desk.Get(t.Context(), d.ID)
+				if err != nil {
+					t.Errorf("读取补充后的确认卡：%v", err)
+				}
+				out, err := b.Press(t.Context(), b.room, d.Card, plugin.ChatPerson{ID: "telegram:李四四", Name: "李四四"}, b.button(&now, "no"))
 				if err != nil || !strings.Contains(out.Toast, "不用你说的话") {
 					t.Errorf("%v %v", out, err)
 				}
-				now, err := b.desk.Get(t.Context(), d.ID)
+				now, err = b.desk.Get(t.Context(), d.ID)
 				if err != nil || slices.ContainsFunc(now.Lines, func(l issue.Line) bool { return now.People[l.By].Name == "李四四" }) || now.Values["steps"] != "" {
 					t.Errorf("答应的时候就应当去掉了：%+v %v", now, err)
 				}
@@ -608,6 +657,7 @@ func TestRefusalWhileBusy(t *testing.T) {
 		t.Fatalf("%v %v", out, err)
 	}
 	b.desk.Wait()
+	b.press("张三三", "model", false)
 	if first {
 		t.Fatal("没有走到")
 	}
@@ -661,6 +711,9 @@ func TestTitleFallsBackToSeed(t *testing.T) {
 	ask := said(4, "张三三", "/issue")
 	ask.ReplyTo = "3"
 	b.command(ask)
+	for _, name := range []string{"张三三", "李四四", "王五五"} {
+		b.press(name, "model", false)
+	}
 	if d := b.only(); d.State != issue.Open || !strings.HasSuffix(d.Title, "切换网络后断开") || len(d.Lines) != 1 {
 		t.Fatalf("%+v", d)
 	}
@@ -688,7 +741,8 @@ func TestSecurityIsHeld(t *testing.T) {
 	ask.ReplyTo = "1"
 	b.command(ask)
 	id, form := complete(b, nil)
-	_, err := b.Act(t.Context(), plugin.UIRequest{UI: "github", Viewer: plugin.Viewer{Audience: plugin.ForAdmin}, Action: "submit", Args: map[string]any{"id": id}, Form: form})
+	b.press("张三三", "model", false)
+	_, err := b.request("submit", b.review(b.only(), nil), form)
 	if err == nil || len(b.hub.issues) != 2 {
 		t.Fatal("安全问题不能直接公开")
 	}
@@ -708,8 +762,10 @@ func TestWithoutModel(t *testing.T) {
 	ask := said(5, "张三三", "/issue")
 	ask.ReplyTo = "1"
 	b.command(ask)
+	b.act("local", map[string]any{"id": b.only().ID}, nil)
+	b.agree()
 	d := b.only()
-	if d.State != issue.Open || d.Values["steps"] != "一打开就闪退" || len(d.Silent()) != 0 {
+	if d.State != issue.Open || d.Values["steps"] != "一打开就闪退" || len(d.Silent()) != 0 || len(b.group.prompts) != 0 {
 		t.Fatalf("%+v", d)
 	}
 }
@@ -722,9 +778,11 @@ func TestPeriodAndGates(t *testing.T) {
 	if got := b.command(said(9, "赵六六", "/issue")); !strings.Contains(got, "回复一条消息") {
 		t.Error(got)
 	}
-	if got := b.command(said(9, "赵六六", "/issue 13:50-14:10")); !strings.Contains(got, "正在整理") {
+	if got := b.command(said(9, "赵六六", "/issue 13:50-14:10")); !strings.Contains(got, "确认卡") {
 		t.Fatal(got)
 	}
+	b.press("张三三", "model", false)
+	b.press("李四四", "model", false)
 	d := b.only()
 	if d.People[d.Reporter].Name != "张三三" || len(d.Lines) != 1 || d.Form.File != "feature_request.yml" {
 		t.Fatalf("%+v", d)

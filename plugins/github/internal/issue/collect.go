@@ -3,6 +3,7 @@ package issue
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -106,12 +107,12 @@ func (d *Desk) near(ctx context.Context, seed plugin.ChatMessage) ([]plugin.Chat
 	return out, nil
 }
 
-// tidy 去掉重复的、机器人说的和命令，按先后排好。
+// tidy 去掉转发、重复、机器人说的话和命令，按先后排好。
 func tidy(list []plugin.ChatMessage, keep string) []plugin.ChatMessage {
 	seen := map[string]bool{}
 	out := make([]plugin.ChatMessage, 0, len(list))
 	for _, m := range list {
-		if seen[m.ID] || m.Sender.Self || m.Sender.Automated || m.ID != keep && strings.HasPrefix(strings.TrimSpace(m.Text), "/") {
+		if m.Forward != nil || seen[m.ID] || m.Sender.Self || m.Sender.Automated || m.ID != keep && strings.HasPrefix(strings.TrimSpace(m.Text), "/") {
 			continue
 		}
 		seen[m.ID] = true
@@ -137,12 +138,13 @@ func tidy(list []plugin.ChatMessage, keep string) []plugin.ChatMessage {
 // take 把消息收进草稿，只留遮过的文字。
 func (v *Draft) take(list []plugin.ChatMessage) {
 	for _, m := range list {
-		v.join(m.Sender) // 先认全所有人，再遮名字
+		if m.Forward == nil {
+			v.join(m.Sender) // 先认全所有人，再遮名字
+		}
 	}
 	for _, m := range list {
-		text := strings.TrimSpace(m.Text)
-		if m.Forward != nil && text != "" {
-			text = "（转发别人的话）" + text
+		if m.Forward != nil {
+			continue // 转发者不能代替原作者同意，即使原作者的身份已隐藏
 		}
 		v.Lines = append(v.Lines, Line{ID: m.ID, By: v.party(m.Sender.ID), At: m.SentAt, Text: v.mask(Clip(text, 1500)), Reply: m.ReplyTo})
 	}
@@ -158,6 +160,9 @@ func (d *Desk) fetch(ctx context.Context, v *Draft, list []plugin.ChatMessage) {
 	var lost int
 	var why error
 	for _, m := range list {
+		if m.Forward != nil {
+			continue
+		}
 		by := v.party(m.Sender.ID)
 		if by < 0 {
 			continue
@@ -193,10 +198,11 @@ func (d *Desk) fetch(ctx context.Context, v *Draft, list []plugin.ChatMessage) {
 }
 
 func (v *Draft) note(s string) {
-	if v.Note != "" && !strings.Contains(v.Note, s) {
-		s = v.Note + "；" + s
+	if v.Note == "" {
+		v.Note = s
+	} else if !strings.Contains(v.Note, s) {
+		v.Note += "；" + s
 	}
-	v.Note = s
 }
 
 func logFile(a plugin.Attachment) bool {
@@ -244,8 +250,8 @@ func (d *Desk) fetchMedia(ctx context.Context, v *Draft, m plugin.ChatMessage, b
 	if !video && len(data) > imageTop || len(data) > videoTop {
 		return errors.New("超过 GitHub 的大小上限")
 	}
-	// 名字会出现在 GitHub 上，不用原来的。
-	name := fmt.Sprintf("%d%s", len(v.Media)+1, ext)
+	// 不能复用筛掉的附件名，管理员的勾选和预览都跟着这个名字。
+	name := rand.Text() + ext
 	still := data
 	if video {
 		still = nil
@@ -253,19 +259,52 @@ func (d *Desk) fetchMedia(ctx context.Context, v *Draft, m plugin.ChatMessage, b
 			still, _ = d.read(ctx, m.Room, a.ThumbRef, "")
 		}
 	}
-	for suffix, size := range map[string]struct{ side, limit int }{".view": {viewSide, viewBytes}, ".thumb": {thumbSide, 24 << 10}} {
-		small, err := redact.Shrink(still, size.side, size.limit)
-		if err != nil {
-			continue // webp 和有的视频没有缩略图，界面上会写明
-		}
-		if err := os.WriteFile(filepath.Join(dir, name+suffix), small, 0o600); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+	if err := storeMedia(dir, name, data, still); err != nil {
 		return err
 	}
 	v.Media = append(v.Media, Media{Line: m.ID, By: by, Name: name, MIME: mime, Size: len(data), Video: video})
+	if mime == "video/webm" {
+		v.note("WebM 保留原文件，可能含设备、位置等元数据；请检查完整视频及元数据，确认可公开后再勾选")
+	}
+	return nil
+}
+
+// storeMedia 只创建新文件。任何一步写失败都撤回这次写入，不碰原有附件。
+func storeMedia(dir, name string, data, still []byte) (err error) {
+	var created [3]string
+	n := 0
+	defer func() {
+		if err != nil {
+			for _, path := range created[:n] {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	put := func(suffix string, raw []byte) error {
+		path := filepath.Join(dir, name+suffix)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		created[n], n = path, n+1
+		_, err = f.Write(raw)
+		return errors.Join(err, f.Close())
+	}
+	if err := put("", data); err != nil {
+		return err
+	}
+	for _, size := range [...]struct {
+		suffix      string
+		side, limit int
+	}{{".view", viewSide, viewBytes}, {".thumb", thumbSide, 24 << 10}} {
+		small, err := redact.Shrink(still, size.side, size.limit)
+		if err != nil {
+			continue // WebP 和有的视频没有缩略图，界面上会写明
+		}
+		if err := put(size.suffix, small); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

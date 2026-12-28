@@ -1,4 +1,10 @@
 {
+  "2.2.1": {
+    "en": "Updated the MofuBot plugin SDK",
+    "zh": "升级 MofuBot 插件 SDK",
+    "ja": "MofuBot プラグイン SDK を更新",
+    "min_mofubot": "0.2.16"
+  },
   "2.2.0": {
     "min_mofubot": "0.2.16",
     "en": "Browse the schedule and check sources in the admin panel, report source health automatically, fall back to Bilibili when Bangumi is unavailable, and support optional scheduled push alerts for followed Bilibili creators.",

@@ -51,6 +51,10 @@ func (l lang) fail(err error) string {
 		return l.t("这像是安全问题，先确认能不能公开", "This looks like a security problem. Check whether it can be public first", "セキュリティの問題のようです。公開してよいか先に確認してください")
 	case errors.Is(err, issue.ErrConsent):
 		return l.t("还有人没同意公开，等他回答，或去掉他说的话", "Someone hasn't agreed yet. Wait for them, or remove what they said", "まだ同意していない人がいます。返事を待つか、その人の発言を外してください")
+	case errors.Is(err, issue.ErrStale):
+		return l.t("草稿变了，请查看最新内容并重新审核", "The draft changed. Review the latest version before trying again", "下書きが変更されました。最新版を確認してからやり直してください")
+	case errors.Is(err, issue.ErrLegacy):
+		return l.t("旧草稿无法验证材料来源和授权，请在群里重新发 /issue", "The source and permissions of an older draft can't be verified. Use /issue again in the chat", "以前の下書きは資料の出所と同意を確認できません。グループで /issue を使い直してください")
 	case errors.Is(err, issue.ErrBusy):
 		return l.t("正在处理，稍等一下", "Still working on it. Wait a moment", "処理中です。少しお待ちください")
 	case errors.Is(err, issue.ErrGone):

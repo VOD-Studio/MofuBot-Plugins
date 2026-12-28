@@ -133,6 +133,9 @@ func (b *Board) tags(l lang, d issue.Draft) ui.Nodes {
 	case issue.Posted:
 		add(ui.Mint, "#"+strconv.Itoa(d.Number))
 	case issue.Open:
+		if d.Organizing {
+			add(ui.Sky, l.t("等模型授权", "Waiting for model permission", "モデル送信の同意待ち"))
+		}
 		if d.Private {
 			add(ui.Danger, l.t("可能是安全问题", "Possible security problem", "セキュリティの可能性"))
 		}
@@ -161,6 +164,23 @@ func (b *Board) draft(ctx context.Context, l lang, id string) (ui.Nodes, error) 
 	if d.Note != "" {
 		top = append(top, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: d.Note}}})
 	}
+	if uploads := b.uploads(l, d); len(uploads) > 0 {
+		top = append(top, ui.Container{Surface: "card", Tone: ui.Lemon, Children: uploads})
+	}
+	if d.RepoID == 0 && (d.State == issue.Open || d.State == issue.Posting) {
+		text := l.fail(issue.ErrLegacy)
+		if slices.ContainsFunc(d.Media, func(m issue.Media) bool { return m.MIME == "image/gif" || m.MIME == "video/webm" }) {
+			text += l.t("。旧 GIF 或 WebM 可能还含有元数据。", ". Older GIF or WebM files can still contain metadata.", "。以前の GIF や WebM にはメタデータが残ることがあります。")
+		}
+		if d.State == issue.Posting {
+			text += l.t("。上次可能已提交，请先到 GitHub 核对。", ". Check GitHub first; the last attempt may already have posted.", "。前回の送信が完了している可能性があるので、先に GitHub で確認してください。")
+		}
+		notice := ui.Empty{Icon: "alert", Title: l.t("旧草稿", "Older draft", "以前の下書き"), Text: text}
+		if d.State == issue.Open {
+			notice.Children = ui.Nodes{b.dropButton(l, d)}
+		}
+		return append(top, notice), nil
+	}
 	switch d.State {
 	case issue.Working:
 		return append(top, ui.Job{ID: "job", Label: l.t("正在读消息、取图片、整理草稿", "Reading messages, fetching pictures and writing the draft", "メッセージと画像を読んで下書きを作っています"), Value: -1, State: "running"}), nil
@@ -170,27 +190,34 @@ func (b *Board) draft(ctx context.Context, l lang, id string) (ui.Nodes, error) 
 		}
 		return append(top, ui.Empty{Icon: "alert", Title: l.t("上次提交没有得到结果", "The last attempt had no answer", "前回の送信は結果が分かりませんでした"),
 			Text:     l.t("可能已经发出去了。再提交时会先到 GitHub 核对，不会发两遍。", "It may have been posted. Trying again checks GitHub first, so it is not posted twice.", "送信済みかもしれません。もう一度送ると先に GitHub を確認するので、二重にはなりません。"),
-			Children: ui.Nodes{ui.Button{ID: "retry", Label: l.t("核对并提交", "Check and post", "確認して送信"), Look: "primary", Action: ui.Action{Do: "submit", Args: map[string]any{"id": id}}}}}), nil
+			Children: ui.Nodes{ui.Button{ID: "retry", Label: l.t("核对并提交", "Check and post", "確認して送信"), Look: "primary", Action: ui.Action{Do: "submit", Args: reviewArgs(d)}}}}), nil
 	case issue.Posted:
 		return append(top, ui.Empty{Icon: "like", Title: fmt.Sprintf(l.t("已经提交：#%d", "Posted as #%d", "送信しました：#%d"), d.Number), Text: d.Title,
 			Children: ui.Nodes{ui.Button{ID: "view", Label: l.t("在 GitHub 上看", "View on GitHub", "GitHub で見る"), Look: "primary", Action: ui.Action{Href: d.URL}}}}), nil
 	case issue.Dropped:
 		return append(top, ui.Empty{Icon: "archive", Title: l.t("这份草稿已经放弃", "This draft was dropped", "この下書きは破棄されました"), Text: d.Title}), nil
 	}
+	if d.Organizing {
+		return append(top, ui.Empty{
+			Icon: "list", Title: l.t("等群友选择要不要给模型整理", "Waiting for permission to use the model", "モデルへの送信許可を待っています"),
+			Text:     l.t("不必等也能在后台整理；公开授权仍单独确认。", "You can skip the model and work on the draft here. Public posting still needs separate permission.", "モデルを使わずに管理画面で整理できます。公開には別途同意が必要です。"),
+			Children: ui.Nodes{ui.Button{ID: "local", Label: l.t("只在后台整理", "Skip the model", "モデルを使わず整理"), Action: ui.Action{Do: "local", Args: reviewArgs(d)}}, b.dropButton(l, d)},
+		}, ui.Stack{Children: b.source(l, d)}), nil
+	}
 	if d.Private {
-		top = append(top, b.warn(ctx, l, d))
+		top = append(top, b.warn(l, d))
 	}
 	return append(top, ui.Split{ID: "draft", Narrow: "tabs", Panes: []ui.Pane{
-		{Title: "Issue", Width: ui.Fill, Children: b.sheet(ctx, l, d), Foot: b.foot(l, d)},
+		{Title: "Issue", Width: ui.Fill, Children: b.sheet(l, d), Foot: b.foot(l, d)},
 		{Title: l.t("原话和图片", "Messages and media", "元の発言と画像"), Width: ui.L, Children: b.source(l, d)},
 	}}), nil
 }
 
 // warn 说明可能是安全问题，并给出仓库让人私下报告的地方。
-func (b *Board) warn(ctx context.Context, l lang, d issue.Draft) ui.Node {
-	row := ui.Nodes{ui.Button{ID: "public", Label: l.t("不是安全问题", "Not a security problem", "セキュリティの問題ではない"), Action: ui.Action{Do: "public", Args: map[string]any{"id": d.ID}, Confirm: &ui.Confirm{
+func (b *Board) warn(l lang, d issue.Draft) ui.Node {
+	row := ui.Nodes{ui.Button{ID: "public", Label: l.t("不是安全问题", "Not a security problem", "セキュリティの問題ではない"), Action: ui.Action{Do: "public", Args: reviewArgs(d), Confirm: &ui.Confirm{
 		Title: l.t("可以公开吗？", "Can this be public?", "公開してもよいですか？"), Text: l.t("确认以后才能提交成公开的 issue。", "After this it can be posted as a public issue.", "確認すると公開の issue として送れます。"), Label: l.t("可以公开", "It can be public", "公開してよい")}}}}
-	if info, err := b.Desk.Repo(ctx, d.Repo, false); err == nil {
+	if info, ok := b.Desk.CachedRepo(d.Repo); ok {
 		for i, k := range info.Links {
 			if strings.HasPrefix(k.URL, "https://") {
 				row = append(row, ui.Button{ID: "link-" + strconv.Itoa(i), Label: k.Name, Icon: "external", Action: ui.Action{Href: k.URL}})
@@ -204,7 +231,7 @@ func (b *Board) warn(ctx context.Context, l lang, d issue.Draft) ui.Node {
 	}}
 }
 
-func (b *Board) sheet(ctx context.Context, l lang, d issue.Draft) ui.Nodes {
+func (b *Board) sheet(l lang, d issue.Draft) ui.Nodes {
 	must := l.t("必填", "Required", "必須")
 	fields := ui.Nodes{ui.Field{Key: "title", Kind: "text", Label: l.t("标题", "Title", "タイトル"), Value: d.Title}}
 	if len(d.Similar) > 0 {
@@ -249,7 +276,7 @@ func (b *Board) sheet(ctx context.Context, l lang, d issue.Draft) ui.Nodes {
 		}
 		fields = append(fields, v)
 	}
-	if info, err := b.Desk.Repo(ctx, d.Repo, false); err == nil && len(info.Labels) > 0 {
+	if info, ok := b.Desk.CachedRepo(d.Repo); ok && len(info.Labels) > 0 {
 		var options []ui.Option
 		for _, name := range info.Labels {
 			options = append(options, ui.Option{Value: name, Label: name})
@@ -259,8 +286,44 @@ func (b *Board) sheet(ctx context.Context, l lang, d issue.Draft) ui.Nodes {
 	return ui.Nodes{
 		ui.Row{Gap: ui.S, Wrap: true, Children: append(ui.Nodes{ui.Tag{Text: d.Form.Name, Tone: ui.Lilac}}, b.tags(l, d)...)},
 		// 内容变了就换编号，不然浏览器里旧的内容会留着。
-		ui.Form{ID: "edit-" + strconv.Itoa(d.Sheet), Children: fields, Submit: &ui.Action{Do: "save", Args: map[string]any{"id": d.ID}}},
+		ui.Form{ID: "edit-" + strconv.Itoa(d.Sheet), Children: fields, Submit: &ui.Action{Do: "save", Args: reviewArgs(d)}},
 	}
+}
+
+func reviewArgs(d issue.Draft) map[string]any {
+	return map[string]any{"id": d.ID, "sheet": strconv.Itoa(d.Sheet)}
+}
+
+func (b *Board) dropButton(l lang, d issue.Draft) ui.Button {
+	return ui.Button{ID: "drop", Label: l.t("放弃", "Drop", "破棄"), Look: "danger", Action: ui.Action{Do: "drop", Args: reviewArgs(d), Confirm: &ui.Confirm{
+		Title: l.t("放弃这份草稿？", "Drop this draft?", "この下書きを破棄しますか？"),
+		Text:  l.t("会删除本地附件；已上传到 GitHub 的不能撤回。", "Local copies will be deleted. Uploads already on GitHub cannot be removed here.", "ローカルの添付ファイルは削除されます。GitHub にアップロード済みのものはここから削除できません。"),
+		Label: l.t("放弃", "Drop", "破棄"), Danger: true}}}
+}
+
+func (b *Board) uploads(l lang, d issue.Draft) ui.Nodes {
+	uploads := d.Uploads
+	if d.RepoID == 0 && len(uploads) == 0 {
+		for _, m := range d.Media {
+			if m.URL != "" {
+				uploads = append(uploads, issue.Upload{Name: m.Name, URL: m.URL})
+			}
+		}
+	}
+	if len(uploads) == 0 {
+		return nil
+	}
+	out := ui.Nodes{ui.Text{Text: l.t("GitHub 附件上传记录（插件不能撤回；取消勾选或放弃草稿只会去掉引用或本地文件）", "GitHub upload history (the plugin cannot retract uploads; deselecting or dropping removes only references or local copies)", "GitHub の添付ファイル履歴（プラグインから取り消せません。選択解除や破棄で消えるのは参照やローカルファイルだけです）")}}
+	for _, u := range uploads {
+		text := u.Name + " — " + l.t("上传结果不明，不会重传", "Upload unconfirmed; won't be re-uploaded", "アップロード結果不明・再送しません")
+		if u.URL != "" {
+			text = u.Name + " — " + l.t("已上传", "Uploaded", "アップロード済み")
+			out = append(out, ui.Link{Text: text, Action: ui.Action{Href: u.URL}})
+		} else {
+			out = append(out, ui.Text{Text: text})
+		}
+	}
+	return out
 }
 
 func (b *Board) foot(l lang, d issue.Draft) ui.Nodes {
@@ -271,9 +334,9 @@ func (b *Board) foot(l lang, d issue.Draft) ui.Nodes {
 			picked++
 		}
 	}
-	text := fmt.Sprintf(l.t("会公开发到 %s，带上勾选的 %d 个图片和视频。图片传上去以后不能删除。", "This posts to %s with the %d pictures and videos you ticked. Uploaded media can't be deleted.", "%s に投稿し、選んだ画像と動画 %d 件を付けます。アップロードした画像は消せません。"), d.Repo, picked)
+	text := fmt.Sprintf(l.t("会发到 %s，带上勾选的 %d 个附件。公开仓库的附件持链接即可访问，插件不能撤回已上传的附件。", "This posts to %s with %d selected attachments. Anyone with the link can access attachments in a public repository. The plugin cannot retract uploads.", "%s に投稿し、選んだ添付ファイル %d 件を付けます。公開リポジトリの添付ファイルはリンクがあれば閲覧でき、プラグインから取り消せません。"), d.Repo, picked)
 	submit := ui.Button{ID: "submit", Label: l.t("提交到 GitHub", "Post to GitHub", "GitHub に送信"), Look: "primary", Disabled: d.Private || len(d.Silent()) > 0, Action: ui.Action{
-		Do: "submit", Args: map[string]any{"id": d.ID}, Form: sheet, Confirm: &ui.Confirm{Title: l.t("提交到 GitHub？", "Post to GitHub?", "GitHub に送信しますか？"), Text: text, Label: l.t("提交", "Post", "送信")},
+		Do: "submit", Args: reviewArgs(d), Form: sheet, Confirm: &ui.Confirm{Title: l.t("提交到 GitHub？", "Post to GitHub?", "GitHub に送信しますか？"), Text: text, Label: l.t("提交", "Post", "送信")},
 	}}
 	if d.Private {
 		submit.Why = l.t("先确认不是安全问题", "First confirm it isn't a security problem", "先にセキュリティの問題でないことを確認してください")
@@ -281,10 +344,9 @@ func (b *Board) foot(l lang, d issue.Draft) ui.Nodes {
 		submit.Why = fmt.Sprintf(l.t("还有 %d 个人没同意公开，等他回答，或去掉他说的话", "%d people haven't agreed yet. Wait for them, or remove what they said", "%d 人がまだ同意していません。返事を待つか、その人の発言を外してください"), n)
 	}
 	return ui.Nodes{ui.Row{Gap: ui.S, Justify: "between", Wrap: true, Children: ui.Nodes{
-		ui.Button{ID: "drop", Label: l.t("放弃", "Drop", "破棄"), Look: "danger", Action: ui.Action{Do: "drop", Args: map[string]any{"id": d.ID}, Confirm: &ui.Confirm{
-			Title: l.t("放弃这份草稿？", "Drop this draft?", "この下書きを破棄しますか？"), Text: l.t("收下的图片会一起删掉。", "The pictures collected for it are deleted too.", "集めた画像も一緒に削除されます。"), Label: l.t("放弃", "Drop", "破棄"), Danger: true}}},
+		b.dropButton(l, d),
 		ui.Row{Gap: ui.S, Children: ui.Nodes{
-			ui.Button{ID: "save", Label: l.t("保存", "Save", "保存"), Action: ui.Action{Do: "save", Args: map[string]any{"id": d.ID}, Form: sheet}},
+			ui.Button{ID: "save", Label: l.t("保存", "Save", "保存"), Action: ui.Action{Do: "save", Args: reviewArgs(d), Form: sheet}},
 			submit,
 		}},
 	}}}
@@ -295,10 +357,11 @@ func (b *Board) source(l lang, d issue.Draft) ui.Nodes {
 	if len(d.Media) > 0 {
 		var cells ui.Nodes
 		for _, m := range d.Media {
-			cells = append(cells, ui.Stack{Gap: ui.XS, Children: ui.Nodes{
+			cell := ui.Nodes{
 				ui.Press{ID: "open-" + m.Name, Label: b.kind(l, m), Action: ui.Action{To: "/draft/" + d.ID + "/media/" + m.Name}, Children: ui.Nodes{b.cover(l, d.ID, m)}},
-				ui.Row{Gap: ui.XS, Justify: "between", Align: "center", Children: ui.Nodes{ui.Text{Style: "note", Text: b.kind(l, m) + " " + size(m.Size)}, b.pick(l, d.ID, m)}},
-			}})
+				ui.Row{Gap: ui.XS, Justify: "between", Align: "center", Children: ui.Nodes{ui.Text{Style: "note", Text: b.kind(l, m) + " " + size(m.Size)}, b.pick(l, d, m)}},
+			}
+			cells = append(cells, ui.Stack{Gap: ui.XS, Children: append(cell, b.mediaWarning(l, m)...)})
 		}
 		out = append(out,
 			ui.Heading{Level: 3, Text: l.t("图片和视频", "Pictures and videos", "画像と動画")},
@@ -320,28 +383,42 @@ func (b *Board) source(l lang, d issue.Draft) ui.Nodes {
 	for i, m := range d.Lines {
 		who := d.People[m.By]
 		item := ui.ListItem{Key: strconv.Itoa(i), Title: who.Name, Text: m.Text}
-		if who.Consent != issue.Agreed {
+		if who.Consent != issue.Agreed && d.RequirePublic {
 			item.Trail = ui.Nodes{ui.Tag{Text: l.t("还没同意公开", "No consent yet", "未同意"), Tone: ui.Lemon}}
 		}
 		if link := original(d.Room, m.ID); link != "" {
 			item.Menu = []ui.MenuItem{{Label: l.t("在 Telegram 里看", "Open in Telegram", "Telegram で開く"), Icon: "external", Action: ui.Action{Href: link}}}
 		}
-		if who.Consent != issue.Agreed && m.By != d.Reporter && d.State == issue.Open {
-			item.Menu = append(item.Menu, ui.MenuItem{Label: l.t("去掉他说的话", "Remove what they said", "この人の発言を外す"), Icon: "trash", Danger: true, Action: ui.Action{
-				Do: "without", Args: map[string]any{"id": d.ID, "person": who.ID}, Confirm: &ui.Confirm{
-					Title: l.t("去掉他说的话和发的图？", "Remove their words and pictures?", "この人の発言と画像を外しますか？"),
-					Text:  l.t("剩下的会重新整理，手动改过的内容会丢掉。", "The rest is written up again, and your own edits are lost.", "残りをまとめ直します。手で直した内容は失われます。"),
-					Label: l.t("去掉", "Remove", "外す"), Danger: true}}})
+		if d.State == issue.Open {
+			item.Menu = append(item.Menu, b.without(l, d, who))
 		}
 		said = append(said, item)
 	}
 	out = append(out, ui.Heading{Level: 3, Text: l.t("群里的原话", "What was said", "グループでの発言")},
 		ui.Text{Style: "note", Text: l.t("名字只在这里显示，不会发到 GitHub。", "Names are shown only here and are not posted to GitHub.", "名前はここだけに表示され、GitHub には送られません。")},
 		ui.List{ID: "said", Items: said})
+	// 模型看过但没选中的作者，也可以要求去掉其对草稿的影响。
+	for i, p := range d.Silent() {
+		if !slices.ContainsFunc(d.Lines, func(line issue.Line) bool { return d.People[line.By].ID == p.ID }) {
+			out = append(out, ui.List{ID: "contributor-" + strconv.Itoa(i), Items: []ui.ListItem{
+				{Key: p.ID, Title: p.Name, Text: l.t("模型整理时参考过，尚未同意公开", "Used by the model; no permission to make public", "モデルが参照済み・公開は未承認"), Menu: []ui.MenuItem{b.without(l, d, p)}},
+			}})
+		}
+	}
 	for i, f := range d.Files {
 		out = append(out, ui.Popover{ID: "file-" + strconv.Itoa(i), Label: f.Name, Icon: "list", Children: ui.Nodes{ui.Text{Style: "mono", Text: clip(f.Text, 4000)}}})
 	}
 	return out
+}
+
+func (b *Board) without(l lang, d issue.Draft, who issue.Party) ui.MenuItem {
+	args := reviewArgs(d)
+	args["person"] = who.ID
+	return ui.MenuItem{Label: l.t("去掉他说的话", "Remove what they said", "この人の発言を外す"), Icon: "trash", Danger: true, Action: ui.Action{
+		Do: "without", Args: args, Confirm: &ui.Confirm{
+			Title: l.t("去掉他说的话和发的图？", "Remove their words and pictures?", "この人の発言と画像を外しますか？"),
+			Text:  l.t("剩下的内容要重新整理审核。已上传的附件不能撤回。", "Review the rewritten draft before posting. Existing uploads cannot be retracted.", "まとめ直した内容をレビューしてください。アップロード済みのファイルは取り消せません。"),
+			Label: l.t("去掉", "Remove", "外す"), Danger: true}}}
 }
 
 func clip(s string, n int) string {
@@ -358,8 +435,23 @@ func (b *Board) kind(l lang, m issue.Media) string {
 	return l.t("图片", "Picture", "画像")
 }
 
-func (b *Board) pick(l lang, id string, m issue.Media) ui.Node {
-	return ui.Toggle{ID: "pick-" + m.Name, Label: l.t("一起发出去", "Post this", "一緒に投稿"), Value: m.Pick, Action: ui.Action{Do: "pick", Args: map[string]any{"id": id, "name": m.Name}}}
+func (b *Board) pick(l lang, d issue.Draft, m issue.Media) ui.Node {
+	if d.Organizing {
+		return ui.Text{Style: "note", Text: l.t("整理后再勾选", "Select after drafting", "整理後に選択")}
+	}
+	args := reviewArgs(d)
+	args["name"] = m.Name
+	return ui.Toggle{ID: "pick-" + m.Name, Label: l.t("一起发出去", "Post this", "一緒に投稿"), Value: m.Pick, Action: ui.Action{Do: "pick", Args: args}}
+}
+
+func (b *Board) mediaWarning(l lang, m issue.Media) ui.Nodes {
+	switch {
+	case m.MIME == "video/webm":
+		return ui.Nodes{ui.Text{Tone: ui.Danger, Text: l.t("原文件可能保留元数据；确认可公开后才勾选。", "Metadata may remain in the original. Select only if it is safe to share.", "元ファイルにメタデータが残ることがあります。公開してよいか確認してから選択してください。")}}
+	case m.MIME == "image/gif", m.Video:
+		return ui.Nodes{ui.Text{Style: "note", Text: l.t("这里只显示封面，请到群里查看完整内容。", "This is a cover only. Review the full content in the chat.", "ここではサムネイルのみ表示します。グループで内容全体を確認してください。")}}
+	}
+	return nil
 }
 
 func (b *Board) cover(l lang, id string, m issue.Media) ui.Node {
@@ -378,6 +470,9 @@ func (b *Board) media(ctx context.Context, l lang, id, name string) (ui.Nodes, e
 	if err != nil {
 		return nil, err
 	}
+	if d.RepoID == 0 {
+		return nil, issue.ErrLegacy
+	}
 	i := slices.IndexFunc(d.Media, func(m issue.Media) bool { return m.Name == name })
 	if i < 0 || d.State != issue.Open {
 		return nil, issue.ErrGone
@@ -394,10 +489,11 @@ func (b *Board) media(ctx context.Context, l lang, id, name string) (ui.Nodes, e
 		out = append(out, ui.Empty{Icon: "image", Title: l.t("这里显示不了预览", "No preview here", "ここではプレビューできません")})
 	}
 	link := original(d.Room, m.Line)
-	if m.Video || len(raw) == 0 {
+	if m.Video || m.MIME == "image/gif" || len(raw) == 0 {
 		out = append(out, ui.Text{Text: l.t("这里只有封面或没有预览，请到群里看完整的，再决定要不要发。", "Only a cover, or nothing, is shown here. Watch the whole thing in the chat before you decide.", "ここでは全部は見られません。グループで最後まで見てから決めてください。")})
 	}
-	row := ui.Nodes{ui.Text{Text: l.t("一起发出去", "Post this", "一緒に投稿")}, b.pick(l, id, m)}
+	out = append(out, b.mediaWarning(l, m)...)
+	row := ui.Nodes{ui.Text{Text: l.t("一起发出去", "Post this", "一緒に投稿")}, b.pick(l, d, m)}
 	if link != "" {
 		row = append(row, ui.Link{Text: l.t("在 Telegram 里看", "Open in Telegram", "Telegram で開く"), Action: ui.Action{Href: link}})
 	}
@@ -423,45 +519,53 @@ func (b *Board) act(ctx context.Context, r plugin.UIRequest) (ui.Reply, error) {
 	}
 	var err error
 	switch r.Action {
-	case "save", "submit":
-		var masked bool
-		if len(r.Form) > 0 {
-			if masked, err = b.Desk.Save(ctx, id, b.fields(ctx, id, r.Form)); err != nil {
+	case "save", "submit", "pick", "without", "public", "local":
+		revision, _ := r.Args["sheet"].(string)
+		sheet, e := strconv.Atoi(revision)
+		if e != nil || sheet < 0 {
+			err = issue.ErrStale
+			break
+		}
+		switch r.Action {
+		case "save":
+			var masked bool
+			if masked, err = b.Desk.Save(ctx, id, sheet, b.fields(ctx, id, r.Form)); err != nil {
 				break
 			}
-		}
-		if r.Action == "save" {
 			if masked {
 				return done("保存了，又遮住了一些不能公开的内容，请再看一遍", "Saved. More private details were masked, so take another look", "保存しました。公開できない内容をさらに伏せたので、もう一度確認してください")
 			}
 			return done("保存了", "Saved", "保存しました")
+		case "submit":
+			if err = b.Desk.Submit(ctx, id, sheet, b.fields(ctx, id, r.Form)); errors.Is(err, issue.ErrMissing) {
+				return b.missing(ctx, l, id)
+			} else if err == nil {
+				return done("正在检查并提交", "Checking and posting", "確認して送信しています")
+			}
+		case "pick":
+			name, _ := r.Args["name"].(string)
+			on, _ := r.Args["value"].(bool)
+			err = b.Desk.Pick(ctx, id, name, on, sheet)
+		case "without":
+			person, _ := r.Args["person"].(string)
+			err = b.Desk.Without(ctx, id, person, sheet)
+		case "public":
+			err = b.Desk.Publicize(ctx, id, sheet)
+		case "local":
+			err = b.Desk.LocalDraft(ctx, id, sheet)
 		}
-		if err = b.Desk.Submit(ctx, id); errors.Is(err, issue.ErrMissing) {
-			return b.missing(ctx, l, id)
-		} else if err == nil {
-			return done("正在提交", "Posting", "送信しています")
-		}
-	case "pick":
-		name, _ := r.Args["name"].(string)
-		on, _ := r.Args["value"].(bool)
-		if err = b.Desk.Pick(ctx, id, name, on); err == nil {
+		if err == nil {
 			return ui.Reply{Reload: true}, nil
 		}
 	case "drop":
 		if err = b.Desk.Drop(ctx, id); err == nil {
-			return ui.Reply{To: "/", Toast: &ui.Toast{Text: l.t("放弃了", "Dropped", "破棄しました")}}, nil
-		}
-	case "without":
-		person, _ := r.Args["person"].(string)
-		if err = b.Desk.Without(ctx, id, person); err == nil {
-			return done("去掉了，正在重新整理", "Removed. Writing it up again", "外しました。まとめ直しています")
-		}
-	case "public":
-		if err = b.Desk.Publicize(ctx, id); err == nil {
-			return ui.Reply{Reload: true}, nil
+			return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.t("放弃了；已上传的附件不能撤回", "Dropped. Existing uploads cannot be retracted", "破棄しました。アップロード済みのファイルは取り消せません")}}, nil
 		}
 	default:
 		return b.actSettings(ctx, l, r)
+	}
+	if errors.Is(err, issue.ErrStale) {
+		return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.fail(err), Tone: ui.Lemon}}, nil
 	}
 	return ui.Reply{}, errors.New(l.fail(err))
 }
@@ -473,7 +577,7 @@ func (b *Board) missing(ctx context.Context, l lang, id string) (ui.Reply, error
 		return ui.Reply{}, errors.New(l.fail(err))
 	}
 	text := l.t("还没有填", "This is empty", "未入力です")
-	out := ui.Reply{Errors: map[string]string{}, Toast: &ui.Toast{Text: l.fail(issue.ErrMissing), Tone: ui.Danger}}
+	out := ui.Reply{Reload: true, Errors: map[string]string{}, Toast: &ui.Toast{Text: l.fail(issue.ErrMissing), Tone: ui.Danger}}
 	for _, f := range d.Missing() {
 		out.Errors["f:"+f.ID] = text
 	}
@@ -514,9 +618,6 @@ func (b *Board) fields(ctx context.Context, id string, in map[string]any) issue.
 	d, err := b.Desk.Get(ctx, id)
 	if err != nil {
 		return out
-	}
-	if out.Target != nil && *out.Target > 0 && !slices.ContainsFunc(d.Similar, func(s issue.Similar) bool { return s.Number == *out.Target }) {
-		out.Target = nil
 	}
 	for _, f := range d.Form.Fields {
 		raw, ok := in["f:"+f.ID]
@@ -566,7 +667,8 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 			{Label: l.t("移除", "Remove", "外す"), Danger: true, Action: ui.Action{Do: "remove", Args: map[string]any{"repo": repo}, Confirm: &ui.Confirm{
 				Title: fmt.Sprintf(l.t("移除 %s？", "Remove %s?", "%s を外しますか？"), repo), Text: l.t("用它的群会不能再用 /issue，已经整理的草稿留着。", "Chats that use it can no longer use /issue. Existing drafts stay.", "使っているグループでは /issue が使えなくなります。今ある下書きは残ります。"), Label: l.t("移除", "Remove", "外す"), Danger: true}}},
 		}}
-		row.Text, row.Trail = b.check(ctx, l, repo)
+		row.Text, row.Trail = b.check(l, repo)
+		row.Menu = append(row.Menu, ui.MenuItem{Label: l.t("检查仓库", "Check repository", "リポジトリを確認"), Action: ui.Action{Do: "check", Args: map[string]any{"repo": repo}}})
 		rows = append(rows, row)
 	}
 	out = append(out,
@@ -621,10 +723,10 @@ func (b *Board) schedule(ctx context.Context, l lang) string {
 }
 
 // check 说明一个仓库能不能用。
-func (b *Board) check(ctx context.Context, l lang, repo string) (string, ui.Nodes) {
-	info, err := b.Desk.Repo(ctx, repo, false)
-	if err != nil {
-		return l.fail(err), ui.Nodes{ui.Tag{Text: l.t("用不了", "Not working", "使えません"), Tone: ui.Danger}}
+func (b *Board) check(l lang, repo string) (string, ui.Nodes) {
+	info, ok := b.Desk.CachedRepo(repo)
+	if !ok {
+		return l.t("尚未检查", "Not checked yet", "未確認"), nil
 	}
 	text := l.t("没有 issue 模板，只有标题和描述", "No issue templates, only a title and a description", "issue テンプレートなし（タイトルと説明のみ）")
 	if len(info.Templates) > 0 {
@@ -655,12 +757,30 @@ func (b *Board) check(ctx context.Context, l lang, repo string) (string, ui.Node
 func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui.Reply, error) {
 	done := ui.Reply{Toast: &ui.Toast{Text: l.t("保存了", "Saved", "保存しました"), Tone: ui.Mint}, Reload: true}
 	switch r.Action {
+	case "check":
+		repo, _ := r.Args["repo"].(string)
+		set, err := b.Desk.Settings(ctx)
+		if err != nil {
+			return ui.Reply{}, err
+		}
+		if !slices.Contains(set.Repos, repo) {
+			return ui.Reply{}, issue.ErrGone
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if _, err := b.Desk.Repo(ctx, repo, true); err != nil {
+			return ui.Reply{Toast: &ui.Toast{Text: l.fail(err), Tone: ui.Danger}}, nil
+		}
+		done.Toast.Text = l.t("已检查", "Checked", "確認しました")
+		return done, nil
 	case "add":
 		text, _ := r.Form["repo"].(string)
 		repo, ok := gh.Name(text)
 		if !ok {
 			return ui.Reply{Errors: map[string]string{"repo": l.t("写成 owner/name，或粘贴仓库的网址", "Use owner/name, or paste the repository URL", "owner/name の形か、リポジトリの URL を入れてください")}}, nil
 		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
 		info, err := b.Desk.Repo(ctx, repo, true)
 		if err != nil {
 			return ui.Reply{Errors: map[string]string{"repo": l.fail(err)}}, nil

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,11 +177,11 @@ func (d *Desk) write(ctx context.Context, v *Draft, info Info) {
 	v.Labels = v.Form.Labels
 	v.Private = out.Private
 	files := v.Files // 模型按这个顺序编的号
-	first := v.Lines[max(seed, 0)].Text
 	v.choose(out, seed)
-	v.Title = heading(v.mask(out.Title))
+	v.Title = heading(v.mask(insert.ReplaceAllString(out.Title, "")))
 	if v.Title == "" {
-		v.Title = heading(v.Form.Title + first)
+		at := slices.IndexFunc(v.Lines, func(l Line) bool { return l.ID == v.Seed })
+		v.Title = heading(insert.ReplaceAllString(v.Form.Title+v.Lines[at].Text, ""))
 	}
 	v.Values = map[string]string{}
 	v.fill(out, files)
@@ -235,6 +236,13 @@ var (
 // fill 把模型写的内容填进空着的栏目，不改已经有的。files 是给模型看的文件，去掉了的那些不能写进来。
 func (v *Draft) fill(out answer, files []File) {
 	source := v.words()
+	logText := func(s string) string {
+		n, _ := strconv.Atoi(insert.FindStringSubmatch(s)[1])
+		if n < 1 || n > len(files) || !slices.Contains(v.Files, files[n-1]) {
+			return ""
+		}
+		return insert.ReplaceAllString(files[n-1].Text, "")
+	}
 	for _, f := range v.Form.Fields {
 		raw, ok := out.Fields[f.ID]
 		if !ok || raw == nil || f.Kind == form.Checkboxes || strings.TrimSpace(v.Values[f.ID]) != "" {
@@ -244,27 +252,24 @@ func (v *Draft) fill(out answer, files []File) {
 		seen := slices.Contains(out.Seen, f.ID)
 		switch f.Kind {
 		case form.Dropdown:
-			text = pickOptions(f, text)
+			text = pickOptions(f, insert.ReplaceAllString(text, ""))
 		case form.Input:
 			// 型号和版本最容易编。里面的数字没有人说过，就当作没填。
-			text = strings.Join(strings.Fields(text), " ")
+			text = strings.Join(strings.Fields(insert.ReplaceAllString(text, "")), " ")
 			for _, n := range number.FindAllString(text, -1) {
 				if !seen && !strings.Contains(source, n) {
 					text = ""
+					break
 				}
 			}
 		default:
-			text = insert.ReplaceAllStringFunc(text, func(s string) string {
-				n := 0
-				_, _ = fmt.Sscan(insert.FindStringSubmatch(s)[1], &n)
-				if n < 1 || n > len(files) || !slices.Contains(v.Files, files[n-1]) {
-					return ""
-				}
-				return files[n-1].Text
-			})
+			text = insert.ReplaceAllStringFunc(text, logText)
 		}
-		if text = v.mask(text); text == "" {
+		if text = v.mask(strings.TrimSpace(text)); text == "" {
 			continue
+		}
+		if v.Values == nil {
+			v.Values = map[string]string{}
 		}
 		v.Values[f.ID] = text
 		if seen && !slices.Contains(v.Seen, f.ID) {
@@ -342,8 +347,14 @@ func (v *Draft) plain(t form.Template, seed int) {
 func (d *Desk) pictures(v *Draft) []string {
 	var out []string
 	for _, m := range v.Media {
-		if raw := d.Picture(v.ID, m.Name, true); len(raw) > 0 && len(out) < 4 {
+		if m.MIME == "video/webm" {
+			continue // 未清洗的 WebM 留给管理员检查，不交给模型
+		}
+		if raw := d.Picture(v.ID, m.Name, true); len(raw) > 0 {
 			out = append(out, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(raw))
+			if len(out) == 4 {
+				break
+			}
 		}
 	}
 	return out
@@ -353,6 +364,9 @@ func (d *Desk) pictures(v *Draft) []string {
 func (d *Desk) reply(ctx context.Context, v *Draft, text string) {
 	missing := v.asks()
 	if len(missing) == 1 && missing[0].Kind != form.Dropdown {
+		if v.Values == nil {
+			v.Values = map[string]string{}
+		}
 		v.Values[missing[0].ID] = v.mask(text)
 		return
 	}
@@ -366,5 +380,5 @@ func (d *Desk) reply(ctx context.Context, v *Draft, text string) {
 		v.note("群友补充了内容，但没有自动填进去，请看左边的原话")
 		return
 	}
-	v.fill(out, v.Files)
+	v.fill(out, nil) // 这次只给了补充文字，没有给日志编号
 }

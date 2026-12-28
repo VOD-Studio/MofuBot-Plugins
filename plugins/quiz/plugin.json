@@ -1,7 +1,7 @@
 {
   "id": "quiz",
   "name": "Quiz",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Guess the title from a public excerpt on this site, then see your score and the source.",
   "locales": {
     "zh": {

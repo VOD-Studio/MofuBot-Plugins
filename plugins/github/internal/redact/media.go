@@ -16,7 +16,8 @@ import (
 // ErrFormat 表示内容不是能提交到 GitHub 的图片或视频。
 var ErrFormat = errors.New("不是支持的图片或视频")
 
-// Media 去掉图片和视频里的拍摄地点、设备等附加信息，画面不变，并按内容返回类型和扩展名。
+// Media 按内容返回类型和扩展名，并清除各格式中支持清洗的附加信息，不做画面打码。
+// WebM 原样返回，调用方必须明确提示元数据未清洗。
 func Media(data []byte) (out []byte, mime, ext string, err error) {
 	switch {
 	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
@@ -25,8 +26,9 @@ func Media(data []byte) (out []byte, mime, ext string, err error) {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
 		out, err = cleanPNG(data)
 		return out, "image/png", ".png", err
-	case bytes.HasPrefix(data, []byte("GIF8")):
-		return data, "image/gif", ".gif", nil
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		out, err = cleanGIF(data)
+		return out, "image/gif", ".gif", err
 	case len(data) > 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		out, err = cleanWebP(data)
 		return out, "image/webp", ".webp", err
@@ -186,6 +188,90 @@ func cleanPNG(data []byte) ([]byte, error) {
 			return out, nil
 		}
 	}
+}
+
+// cleanGIF 去掉注释和 XMP 等应用扩展，只保留影响播放的内容。
+func cleanGIF(data []byte) ([]byte, error) {
+	colors := func(packed byte) int {
+		if packed&0x80 == 0 {
+			return 0
+		}
+		return 3 << ((packed & 7) + 1)
+	}
+	if len(data) < 13 {
+		return nil, ErrFormat
+	}
+	i := 13 + colors(data[10])
+	if i >= len(data) {
+		return nil, ErrFormat
+	}
+	out := slices.Clone(data[:i])
+	frame := false
+	for i < len(data) {
+		start := i
+		switch data[i] {
+		case 0x3b: // trailer
+			if !frame {
+				return nil, ErrFormat
+			}
+			return append(out, 0x3b), nil
+		case 0x2c: // 图像描述、局部颜色表、LZW 码宽、图像数据
+			if len(data)-i < 10 {
+				return nil, ErrFormat
+			}
+			i = gifBlockEnd(data, i+11+colors(data[i+9]))
+			frame = true
+		case 0x21:
+			if len(data)-i < 3 {
+				return nil, ErrFormat
+			}
+			kind := data[i+1]
+			i = gifBlockEnd(data, i+2)
+			if i < 0 {
+				return nil, ErrFormat
+			}
+			block := data[start:i]
+			switch kind {
+			case 0xfe: // 注释
+				continue
+			case 0xff: // 只保留格式完整、不带额外载荷的动画循环设置
+				if len(block) != 19 || block[2] != 11 || block[14] != 3 || block[15] != 1 ||
+					!slices.Contains([]string{"NETSCAPE2.0", "ANIMEXTS1.0"}, string(block[3:14])) {
+					continue
+				}
+			case 0xf9: // 图形控制
+				if len(block) != 8 || block[2] != 4 {
+					return nil, ErrFormat
+				}
+			case 0x01: // 可见文字是画面的一部分，不是注释
+				if block[2] != 12 || len(block) < 16 {
+					return nil, ErrFormat
+				}
+			default:
+				return nil, ErrFormat
+			}
+		default:
+			return nil, ErrFormat
+		}
+		if i < 0 {
+			return nil, ErrFormat
+		}
+		out = append(out, data[start:i]...)
+	}
+	return nil, ErrFormat
+}
+
+// gifBlockEnd 跳过以零字节结尾的一串 GIF 子块。
+func gifBlockEnd(data []byte, i int) int {
+	for i < len(data) {
+		n := int(data[i])
+		i++
+		if n == 0 {
+			return i
+		}
+		i += n
+	}
+	return -1
 }
 
 func cleanWebP(data []byte) ([]byte, error) {
