@@ -13,6 +13,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
@@ -27,6 +28,7 @@ type Board struct {
 	Desk   *issue.Desk
 	Follow *follow.Follow
 	Notice *notice.Notice
+	Docs   *docs.Library
 	Zone   *time.Location
 }
 
@@ -40,6 +42,7 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	v := ui.View{Nav: []ui.NavItem{
 		{Label: l.t("草稿", "Drafts", "下書き"), To: "/", Icon: "list"},
 		{Label: l.t("通知", "Notices", "通知"), To: "/notices", Icon: "bell"},
+		{Label: l.t("文档问答", "Docs", "文書 Q&A"), To: "/docs", Icon: "bookmark"},
 		{Label: l.t("仓库和群", "Repositories and chats", "リポジトリとグループ"), To: "/settings", Icon: "sliders"},
 	}}
 	var err error
@@ -49,6 +52,8 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 		v.Children, err = b.settings(ctx, l)
 	case parts[0] == "notices":
 		v.Children, err = b.notices(ctx, l)
+	case parts[0] == "docs":
+		v.Children, err = b.docs(ctx, l)
 	case parts[0] == "draft" && len(parts) == 2:
 		v.Children, err = b.draft(ctx, l, parts[1])
 	case parts[0] == "draft" && len(parts) == 4 && parts[2] == "media":
@@ -824,7 +829,7 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 		})
 	case "remove":
 		repo, _ := r.Args["repo"].(string)
-		return done, b.Desk.Change(ctx, func(s *issue.Settings) error {
+		return done, b.Docs.Change(ctx, func(s *issue.Settings) error {
 			s.Repos = slices.DeleteFunc(s.Repos, func(v string) bool { return v == repo })
 			for k, v := range s.Rooms {
 				if v = slices.DeleteFunc(v, func(v string) bool { return v == repo }); len(v) == 0 {
@@ -834,10 +839,11 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 				}
 			}
 			s.Notices = slices.DeleteFunc(s.Notices, func(v issue.Notice) bool { return v.Repo == repo })
+			delete(s.Answers, repo)
 			return nil
 		})
 	case "rules":
-		return done, b.Desk.Change(ctx, func(s *issue.Settings) error {
+		return done, b.Docs.Change(ctx, func(s *issue.Settings) error {
 			if s.Rooms == nil {
 				s.Rooms = map[string][]string{}
 			}
@@ -872,6 +878,9 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 		})
 	}
 	if out, ok, err := b.actNotice(ctx, l, r); ok {
+		return out, err
+	}
+	if out, ok, err := b.actDocs(ctx, l, r); ok {
 		return out, err
 	}
 	return ui.Reply{}, errors.New(l.t("没有这个操作", "Unknown action", "この操作はありません"))

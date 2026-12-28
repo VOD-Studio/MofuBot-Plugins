@@ -66,15 +66,16 @@ func Refused(err error) bool {
 // Client 用一个令牌访问 GitHub。令牌为空时只能读公开仓库。
 type Client struct {
 	Token string
-	// API 和 Uploads 只在测试里改。
-	API, Uploads string
-	HTTP         *http.Client
+	// API、Uploads 和 Raw 只在测试里改。
+	API, Uploads, Raw string
+	HTTP              *http.Client
 }
 
 // New 返回连接 github.com 的 Client。
 func New(token string) *Client {
 	return &Client{
 		Token: strings.TrimSpace(token), API: "https://api.github.com", Uploads: "https://uploads.github.com",
+		Raw: "https://raw.githubusercontent.com",
 		HTTP: &http.Client{
 			Timeout: 3 * time.Minute, // 上传视频比较慢，其他请求由 ctx 限制
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -183,6 +184,7 @@ type Repo struct {
 	Private   bool   `json:"private"`
 	Archived  bool   `json:"archived"`
 	HasIssues bool   `json:"has_issues"`
+	HasWiki   bool   `json:"has_wiki"`
 	// Branch 是默认分支。
 	Branch string `json:"default_branch"`
 	// Permissions 没有令牌时为空。上传图片要 Push，贴标签也要。
@@ -463,6 +465,56 @@ func (c *Client) Count(ctx context.Context, repo, filter string) (total int, lis
 	q := url.Values{"q": {"repo:" + repo + " " + filter}, "per_page": {"5"}}
 	err = c.get(ctx, "/search/issues?"+q.Encode(), &out)
 	return out.Total, out.Items, err
+}
+
+// File 是仓库里的一个文件，SHA 不变时内容也不变。
+type File struct {
+	Path string `json:"path"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+	Size int64  `json:"size"`
+}
+
+// Files 列出一个分支上的全部文件。仓库特别大时 GitHub 只给一部分。
+func (c *Client) Files(ctx context.Context, repo, branch string) ([]File, error) {
+	var out struct{ Tree []File }
+	err := c.get(ctx, "/repos/"+repo+"/git/trees/"+url.PathEscape(branch)+"?recursive=1", &out)
+	return slices.DeleteFunc(out.Tree, func(f File) bool { return f.Type != "blob" }), err
+}
+
+// Blob 读一个文件的内容。
+func (c *Client) Blob(ctx context.Context, repo, sha string) ([]byte, error) {
+	var out struct{ Content []byte }
+	return out.Content, c.get(ctx, "/repos/"+repo+"/git/blobs/"+sha, &out)
+}
+
+// WikiPage 读公开仓库 Wiki 的一页，没有时返回空。GitHub 没有给 Wiki 的接口，这里取它公开的原文，不带令牌。
+func (c *Client) WikiPage(ctx context.Context, repo, page string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Raw+"/wiki/"+repo+"/"+url.PathEscape(page)+".md", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "MofuBot-Plugins (github)")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("%w：%s", ErrOffline, reason(err))
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", nil
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return "", ErrLimit
+	case resp.StatusCode != http.StatusOK:
+		return "", ErrOffline
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if err != nil {
+		return "", ErrOffline
+	}
+	return string(raw), nil
 }
 
 // Me 返回令牌是哪个账号的。

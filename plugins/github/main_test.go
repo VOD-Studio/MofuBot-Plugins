@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
@@ -54,6 +56,9 @@ type hub struct {
 	down bool
 	// found 按搜索条件里的词返回数量。
 	found map[string]int
+	// files 是仓库里的文件，wiki 是 Wiki 的页面，blobs 数下载了几次。
+	files, wiki map[string]string
+	blobs       int
 	// since 是上次从什么时候看起，query 是上次搜的条件。
 	since, query string
 	*httptest.Server
@@ -73,7 +78,7 @@ func newHub(t *testing.T) *hub {
 		if h.beforeRepo != nil {
 			h.beforeRepo()
 		}
-		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
+		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "has_wiki": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
 	})
 	mux.HandleFunc("GET /repos/o/app/contents/.github/ISSUE_TEMPLATE", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, []map[string]any{{"name": "bug_report.yml", "type": "file"}, {"name": "config.yml", "type": "file"}, {"name": "feature_request.yml", "type": "file"}})
@@ -160,6 +165,36 @@ func newHub(t *testing.T) *hub {
 		}
 		reply(w, map[string]any{"items": []gh.Issue{}})
 	})
+	mux.HandleFunc("GET /repos/o/app/git/trees/dev", func(w http.ResponseWriter, _ *http.Request) {
+		out := []gh.File{}
+		for name, text := range h.files {
+			out = append(out, gh.File{Path: name, Type: "blob", SHA: hex.EncodeToString([]byte(name + text)), Size: int64(len(text))})
+		}
+		reply(w, map[string]any{"tree": out})
+	})
+	mux.HandleFunc("GET /repos/o/app/git/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.blobs++
+		h.mu.Unlock()
+		for name, text := range h.files {
+			if hex.EncodeToString([]byte(name+text)) == r.PathValue("sha") {
+				reply(w, map[string]any{"content": []byte(text)})
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /wiki/o/app/{page}", func(w http.ResponseWriter, r *http.Request) {
+		text, ok := h.wiki[strings.TrimSuffix(r.PathValue("page"), ".md")]
+		if r.Header.Get("Authorization") != "" {
+			t.Error("取 Wiki 不该带令牌")
+		}
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, text)
+	})
 	mux.HandleFunc("GET /repos/o/app/actions/runs", func(w http.ResponseWriter, r *http.Request) {
 		if h.actionsStatus != 0 {
 			w.WriteHeader(h.actionsStatus)
@@ -243,6 +278,12 @@ func (h *hub) written() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.comments)
+}
+
+func (h *hub) downloads() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.blobs
 }
 
 // group 是假的群。
@@ -364,6 +405,7 @@ type bench struct {
 	room  *plugintest.Room
 	desk  *issue.Desk
 	track *follow.Follow
+	docs  *docs.Library
 	now   time.Time
 	store string
 }
@@ -374,11 +416,11 @@ func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 	b.room = plugintest.NewRoom(t)
 	b.room.RoomRef = room
 	client := gh.New("token")
-	client.API, client.Uploads = b.hub.URL, b.hub.URL
+	client.API, client.Uploads, client.Raw = b.hub.URL, b.hub.URL, b.hub.URL
 	b.now = start.Add(20 * time.Minute)
-	b.desk, b.track = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}
+	b.desk, b.track, b.docs = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}, &docs.Library{}
 	b.store = t.TempDir()
-	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host, StoreDir: b.store})
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track, b.docs), plugintest.Options{Host: b.group.host, StoreDir: b.store})
 	b.act("add", nil, map[string]any{"repo": "https://github.com/o/app"})
 	b.act("rules", nil, map[string]any{"room:s|telegram:-1001": []any{"o/app"}, "who": "everyone", "ask": true})
 	return b
@@ -398,6 +440,7 @@ func (b *bench) act(action string, args, form map[string]any) ui.Reply {
 		b.Fatalf("%s：%v", action, err)
 	}
 	b.track.Wait()
+	b.docs.Wait()
 	return out
 }
 
@@ -446,6 +489,7 @@ func (b *bench) command(m plugin.ChatMessage) string {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	return out.Text
 }
 
@@ -467,6 +511,7 @@ func (b *bench) press(who, data string, manage bool) string {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	return out.Toast
 }
 
@@ -571,6 +616,7 @@ func TestWholeWay(t *testing.T) {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	b.press("张三三", "model", false)
 	b.press("张三三", "ok", false)
 	d = b.only()

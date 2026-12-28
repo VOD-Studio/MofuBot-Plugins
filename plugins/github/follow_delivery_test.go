@@ -13,6 +13,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
@@ -62,8 +63,10 @@ func followFixtureFor(t *testing.T, people ...string) *followFixture {
 	for i, person := range people {
 		number := i + 7
 		id := strconv.Itoa(number)
-		d := issue.Draft{ID: id, Number: number, State: issue.Posted, Repo: "o/app", Room: room, Seed: "1", Title: "无法连接", Updated: b.now,
-			People: []issue.Party{{ID: person}}}
+		d := issue.Draft{
+			ID: id, Number: number, State: issue.Posted, Repo: "o/app", Room: room, Seed: "1", Title: "无法连接", Updated: b.now,
+			People: []issue.Party{{ID: person}},
+		}
 		if err := followDrafts.Put(t.Context(), f.store, id, d); err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +82,8 @@ func (f *followFixture) start(client *gh.Client) {
 	f.Helper()
 	b := f.bench
 	b.desk, b.track = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}
-	p := newPlugin(b.desk, b.track)
+	b.docs = &docs.Library{}
+	p := newPlugin(b.desk, b.track, b.docs)
 	init := p.Init
 	p.Init = func(ctx context.Context, h *plugin.Host, p plugin.InitializeParams) error {
 		f.store = h

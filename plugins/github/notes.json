@@ -1,4 +1,10 @@
 {
+  "1.3.0": {
+    "min_mofubot": "0.2.35",
+    "en": "/docs answers questions from the repository's README, docs, wiki and release notes, and names its sources. You can also just ask the bot. If the docs don't say, it tells you so.",
+    "zh": "新增 /docs，从仓库的 README、文档、Wiki 和发布说明里找答案并注明出处，也可以直接问机器人。文档里没有写的会直说。",
+    "ja": "/docs で README、文書、Wiki、リリースノートから出典付きで答えます。ボットに直接聞いても構いません。書かれていないときはそう伝えます。"
+  },
   "1.2.0": {
     "min_mofubot": "0.2.35",
     "en": "Repository news in any chat: releases, new issues and pull requests, checks failing or recovering, and an optional daily digest. Turn each on per chat in the admin panel.",
