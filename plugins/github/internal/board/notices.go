@@ -16,12 +16,14 @@ import (
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
 )
 
-var kinds = []string{issue.OnRelease, issue.OnIssue, issue.OnPull, issue.OnFailure}
+var kinds = []string{issue.OnRelease, issue.OnPrerelease, issue.OnIssue, issue.OnPull, issue.OnFailure}
 
 func (l lang) event(kind string) string {
 	switch kind {
 	case issue.OnRelease:
-		return l.t("新版本", "Releases", "リリース")
+		return l.t("正式版更新日志", "Stable release notes", "正式版の更新情報")
+	case issue.OnPrerelease:
+		return l.t("测试版更新日志", "Pre-release notes", "テスト版の更新情報")
 	case issue.OnIssue:
 		return l.t("新 issue", "New issues", "新しい issue")
 	case issue.OnPull:
@@ -42,7 +44,7 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := ui.Nodes{ui.Text{Style: "note", Text: l.t("每 5 分钟看一遍仓库，几件事合成一条发。加上之前的动态不会补发。", "Repositories are checked every 5 minutes, and news is combined into one message. Nothing from before you add it is sent.", "リポジトリを 5 分ごとに確認し、まとめて 1 通で送ります。追加する前の動きは送りません。")}}
+	out := ui.Nodes{ui.Text{Style: "note", Text: l.t("每 5 分钟检查一次仓库。仅推送订阅后的动态，不补发历史版本。", "Repositories are checked every 5 minutes. Only events published after subscription are sent.", "5 分ごとに確認し、購読開始後の更新のみを通知します。")}}
 	if b.Notice.Arrange(ctx) != nil {
 		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: l.unscheduled()}}})
 	}
@@ -74,7 +76,7 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 		}})
 	}
 	out = append(out, ui.List{ID: "notices", Items: rows, Empty: ui.Nodes{ui.Text{Tone: ui.Muted, Text: l.t("还没有通知。", "No notices yet.", "まだ通知はありません。")}}},
-		ui.Heading{Level: 3, Text: l.t("加一个，或改掉同一个地方原来的", "Add one, or replace the one for the same place", "追加、または同じ送り先の設定を変更")})
+		ui.Heading{Level: 3, Text: l.t("新增或更新订阅", "Add or update a subscription", "購読の追加・更新")})
 	rooms, err := b.Desk.Rooms(ctx)
 	switch {
 	case err != nil:
@@ -102,7 +104,10 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 	return append(out, ui.Form{ID: "notice", Submit: &ui.Action{Do: "notice"}, Children: ui.Nodes{
 		ui.Field{Key: "room", Kind: "select", Label: l.t("发到", "Send to", "送り先"), Options: places, Value: places[0].Value, Required: true},
 		ui.Field{Key: "repo", Kind: "select", Label: l.t("仓库", "Repository", "リポジトリ"), Options: repos, Value: repos[0].Value, Required: true},
-		ui.Field{Key: "on", Kind: "multi", Label: l.t("什么时候发", "When", "いつ送るか"), Options: events, Value: []string{issue.OnRelease}},
+		ui.Field{
+			Key: "on", Kind: "multi", Label: l.t("订阅内容", "Events", "通知内容"), Options: events, Value: []string{issue.OnRelease},
+			Help: l.t("版本发布后推送版本号、更新日志和下载页面。正式版与测试版可分别订阅，草稿不推送。", "Published releases include the version, notes and download page. Subscribe to stable and pre-releases separately. Drafts are excluded.", "公開後にバージョン、更新内容、ダウンロードページを通知します。正式版とテスト版は個別に選択でき、下書きは通知しません。"),
+		},
 		ui.Field{
 			Key: "digest", Kind: "select", Label: l.t("每天的简报", "Daily digest", "毎日のまとめ"), Options: hours, Value: "-1", Required: true,
 			Help: l.t("说前一天新开、解决的 issue，新开、合并的 PR 和发布的版本。没有动静的那天不发。", "Issues opened and resolved, pull requests opened and merged, and releases of the day before. Quiet days are skipped.", "前日に作成、解決された issue、作成、マージされた PR、リリースをまとめます。動きのない日は送りません。"),

@@ -68,7 +68,7 @@ func TestNews(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	text := got[0].Text
-	if got[0].Room != room || !got[0].NoPreview || !strings.Contains(text, "发布了 v2") || !strings.Contains(text, "断线") || !strings.Contains(text, "#11") || !strings.Contains(text, "#10") || strings.Contains(text, "#12") || strings.Contains(text, "检查") {
+	if got[0].Room != room || !got[0].NoPreview || !strings.Contains(text, "正式版更新日志：v2") || !strings.Contains(text, "断线") || !strings.Contains(text, "#11") || !strings.Contains(text, "#10") || strings.Contains(text, "#12") || strings.Contains(text, "检查") {
 		t.Error(text)
 	}
 	text = got[1].Text
@@ -139,6 +139,67 @@ func TestNews(t *testing.T) {
 	}
 	if out := b.act("notice", nil, map[string]any{"room": issue.Key(room), "repo": "o/app", "digest": "-1"}); out.Errors["on"] == "" {
 		t.Error("什么都不选不该保存")
+	}
+}
+
+func TestReleaseNotesByChannel(t *testing.T) {
+	b := setup(t)
+	b.notify(room, "-1", issue.OnRelease)
+	b.notify(private, "-1", issue.OnPrerelease)
+	before := b.now.Add(-time.Minute)
+	b.now = b.now.Add(time.Minute)
+	const notes = "<!-- arkclash-release-notes -->\r\n### 新增功能\r\n- 支持分栏布局\r\n\r\n### 安装与升级\r\n- 保留原签名\r\n<details>\r\n<summary>技术明细</summary>\r\n提交记录\r\n</details>"
+	b.hub.releases = []gh.Release{
+		{Tag: "v0.7.1", Published: before},
+		{Tag: "v0.7.6", Draft: true, Published: b.now},
+		{Tag: "v0.7.5-beta.1", Prerelease: true, Published: b.now, Body: "内核测试", URL: "https://github.com/o/app/releases/tag/v0.7.5-beta.1"},
+		{Tag: "v0.7.4", Published: b.now, Body: notes, URL: "https://github.com/o/app/releases/tag/v0.7.4"},
+	}
+	got := map[plugin.RoomRef]string{}
+	for _, m := range b.look() {
+		got[m.Room] += m.Text
+	}
+	for _, want := range []string{"正式版更新日志：v0.7.4", "新增功能", "保留原签名", "https://github.com/o/app/releases/tag/v0.7.4"} {
+		if !strings.Contains(got[room], want) {
+			t.Fatalf("群通知缺少 %q：%s", want, got[room])
+		}
+	}
+	for _, hidden := range []string{"beta", "v0.7.1", "v0.7.6", "arkclash-release-notes", "提交记录", "<details>", "###"} {
+		if strings.Contains(got[room], hidden) {
+			t.Fatalf("群通知不应包含 %q：%s", hidden, got[room])
+		}
+	}
+	if !strings.Contains(got[private], "测试版更新日志：v0.7.5-beta.1") || strings.Contains(got[private], "v0.7.4") {
+		t.Fatal(got[private])
+	}
+	b.now = b.now.Add(time.Minute)
+	b.notify(room, "-1", issue.OnRelease, issue.OnPrerelease)
+	if got := b.look(); len(got) != 0 {
+		t.Fatalf("新增渠道不应补发历史版本：%+v", got)
+	}
+	b.now = b.now.Add(time.Minute)
+	b.hub.releases[1].Draft, b.hub.releases[1].Published = false, b.now
+	if got := b.look(); len(got) != 1 || got[0].Room != room || !strings.Contains(got[0].Text, "v0.7.6") {
+		t.Fatalf("草稿正式发布后应通知一次：%+v", got)
+	}
+}
+
+func TestLongReleaseRetriesOnlyUnsentNotes(t *testing.T) {
+	b := setup(t)
+	b.notify(room, "-1", issue.OnRelease)
+	b.now = b.now.Add(time.Minute)
+	b.hub.releases = []gh.Release{{Tag: "v0.7.4", Published: b.now, Body: "新增功能\n" + strings.Repeat("- 优化连接稳定性\n", 450) + "安装与升级\n沿用原签名", URL: "https://github.com/o/app/releases/tag/v0.7.4"}}
+	b.group.failSend = func(in plugin.ChatSendParams) bool { return strings.Contains(in.Text, "沿用原签名") }
+	if err := b.FireSchedule(t.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID}); err == nil || len(b.group.sent) != 1 || !strings.Contains(b.group.sent[0].Text, "新增功能") {
+		t.Fatalf("第一段发送后应记录第二段失败：%v %+v", err, b.group.sent)
+	}
+	b.group.failSend = nil
+	got := b.look()
+	if len(got) != 1 || strings.Contains(got[0].Text, "新增功能") || !strings.Contains(got[0].Text, "沿用原签名") || !strings.Contains(got[0].Text, "/releases/tag/v0.7.4") {
+		t.Fatalf("只应补发末段及发布链接：%+v", got)
+	}
+	if got := b.look(); len(got) != 0 {
+		t.Fatalf("同一版本重复通知：%+v", got)
 	}
 }
 
@@ -378,7 +439,7 @@ func TestNoticeActionsAccessLossDoesNotLoseOrBlockNews(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Actions") {
 		t.Fatalf("没有报告 Actions 权限错误：%v", err)
 	}
-	if got := b.group.sent[1:]; len(got) != 1 || !strings.Contains(got[0].Text, "发布了 v2") || strings.Contains(got[0].Text, "恢复") {
+	if got := b.group.sent[1:]; len(got) != 1 || !strings.Contains(got[0].Text, "正式版更新日志：v2") || strings.Contains(got[0].Text, "恢复") {
 		t.Fatalf("%+v", got)
 	}
 	if page := b.page("/notices"); !strings.Contains(page, "无法读取 GitHub Actions") {
@@ -388,7 +449,7 @@ func TestNoticeActionsAccessLossDoesNotLoseOrBlockNews(t *testing.T) {
 	b.now = b.now.Add(5 * time.Minute)
 	b.hub.actionsStatus = 0
 	b.hub.runs = append([]gh.Run{{Name: "CI", Conclusion: "success", Updated: b.now}}, b.hub.runs...)
-	if got := b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "CI 恢复了") || strings.Contains(got[0].Text, "发布了 v2") {
+	if got := b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "CI 恢复了") || strings.Contains(got[0].Text, "正式版更新日志：v2") {
 		t.Fatalf("%+v", got)
 	}
 	if page := b.page("/notices"); strings.Contains(page, "无法读取 GitHub Actions") {
