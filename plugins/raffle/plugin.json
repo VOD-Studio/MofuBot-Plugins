@@ -1,7 +1,7 @@
 {
   "id": "raffle",
   "name": "Group Raffle",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Start a raffle in a chat room, one ticket per person, and see the last result after the draw.",
   "locales": {
     "zh": {

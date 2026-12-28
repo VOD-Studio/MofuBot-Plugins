@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -46,10 +47,24 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: l.unscheduled()}}})
 	}
 	var rows []ui.ListItem
+	actions := map[string]bool{}
 	for _, v := range set.Notices {
 		var what []string
 		for _, k := range v.On {
 			what = append(what, l.event(k))
+			if k == issue.OnFailure {
+				denied, known := actions[v.Repo]
+				if !known {
+					denied, err = b.Notice.ActionsDenied(ctx, v.Repo)
+					if err != nil {
+						return nil, err
+					}
+					actions[v.Repo] = denied
+				}
+				if denied {
+					what = append(what, l.t("无法读取 GitHub Actions，请检查令牌的 Actions 读取权限", "Cannot read GitHub Actions. Check the token's Actions read access.", "GitHub Actions を読み取れません。トークンの Actions 読み取り権限を確認してください。"))
+				}
+			}
 		}
 		if v.Digest >= 0 {
 			what = append(what, fmt.Sprintf(l.t("每天 %d 点的简报", "Digest at %d:00", "毎日 %d 時のまとめ"), v.Digest))
@@ -128,17 +143,26 @@ func (b *Board) actNotice(ctx context.Context, l lang, r plugin.UIRequest) (out 
 			return ui.Reply{Errors: map[string]string{"room": l.t("机器人已经不在这里了", "The bot is no longer there", "ボットはもうそこにいません")}}, true, nil
 		}
 		v.Room, v.Name, v.Direct = rooms[i].RoomRef, rooms[i].Name, rooms[i].Direct
+		now, version := b.Desk.Now(), rand.Text()
 		return done, true, b.Desk.Change(ctx, func(s *issue.Settings) error {
 			if !slices.Contains(s.Repos, v.Repo) {
 				return errors.New(l.gone())
 			}
 			i := slices.IndexFunc(s.Notices, func(x issue.Notice) bool { return noticeID(x) == noticeID(v) })
-			v.Since = map[string]time.Time{}
-			for _, k := range v.On {
-				v.Since[k] = b.Desk.Now()
-				if i >= 0 && slices.Contains(s.Notices[i].On, k) { // 本来就开着的接着算
-					v.Since[k] = s.Notices[i].Since[k]
+			v.Since, v.Versions = map[string]time.Time{}, map[string]string{}
+			record := func(kind string, wasOn bool) {
+				if wasOn {
+					v.Since[kind] = s.Notices[i].Since[kind]
+					v.Versions[kind] = s.Notices[i].Versions[kind]
+				} else {
+					v.Since[kind], v.Versions[kind] = now, version
 				}
+			}
+			for _, k := range v.On {
+				record(k, i >= 0 && slices.Contains(s.Notices[i].On, k))
+			}
+			if v.Digest >= 0 {
+				record(issue.OnDigest, i >= 0 && s.Notices[i].Digest >= 0)
 			}
 			if i >= 0 {
 				s.Notices[i] = v

@@ -67,6 +67,7 @@ const (
 	OnIssue   = "issue"
 	OnPull    = "pull"
 	OnFailure = "failure"
+	OnDigest  = "digest"
 )
 
 // Notice 是把一个仓库的动态发到一个群或私聊。同一个地方和仓库只有一条。
@@ -79,6 +80,8 @@ type Notice struct {
 	On     []string `json:"on,omitempty"`
 	// Since 是每一样从什么时候打开的，在那以前的不发。
 	Since map[string]time.Time `json:"since,omitempty"`
+	// Versions 区分取消后重新打开的通知，包括简报。
+	Versions map[string]string `json:"versions,omitempty"`
 	// Digest 是几点发前一天的简报，-1 表示不发。
 	Digest int `json:"digest"`
 }
@@ -105,7 +108,7 @@ type Desk struct {
 
 	mu    sync.Mutex
 	repos map[string]Info
-	busy  map[string]bool
+	busy  map[string]chan struct{}
 }
 
 // Info 是一个仓库的情况和模板，缓存一会儿。
@@ -120,7 +123,7 @@ type Info struct {
 // Init 在插件启动时调用。
 func (d *Desk) Init(h *plugin.Host, dir string, zone *time.Location) error {
 	d.host, d.dir, d.zone = h, filepath.Join(dir, "media"), zone
-	d.repos, d.busy = map[string]Info{}, map[string]bool{}
+	d.repos, d.busy = map[string]Info{}, map[string]chan struct{}{}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -245,11 +248,17 @@ func (d *Desk) newID() string {
 	return strconv.FormatInt(d.Now().Unix(), 36) + strings.ToLower(rand.Text()[:6])
 }
 
+// CachedRepo 只读缓存；打开后台页面不向 GitHub 发请求。
+func (d *Desk) CachedRepo(repo string) (Info, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	v, ok := d.repos[repo]
+	return v, ok
+}
+
 // Repo 读取仓库的情况和模板。again 为真时不用缓存。
 func (d *Desk) Repo(ctx context.Context, repo string, again bool) (Info, error) {
-	d.mu.Lock()
-	v, ok := d.repos[repo]
-	d.mu.Unlock()
+	v, ok := d.CachedRepo(repo)
 	if ok && !again && d.Now().Sub(v.at) < fresh {
 		return v, nil
 	}
@@ -277,36 +286,49 @@ func (d *Desk) Repo(ctx context.Context, repo string, again bool) (Info, error) 
 func (d *Desk) lock(id string) (unlock func(), ok bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.busy[id] {
+	if d.busy[id] != nil {
 		return nil, false
 	}
-	d.busy[id] = true
+	return d.claim(id), true
+}
+
+// claim 在持有 mu 时占用草稿；释放时通知等它的工作。
+func (d *Desk) claim(id string) func() {
+	done := make(chan struct{})
+	d.busy[id] = done
 	return func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		delete(d.busy, id)
-	}, true
+		close(done)
+	}
 }
 
 // wait 等前一件事做完再锁上。
 func (d *Desk) wait(ctx context.Context, id string) (unlock func(), err error) {
-	for {
-		if unlock, ok := d.lock(id); ok {
+	for ctx.Err() == nil {
+		d.mu.Lock()
+		done := d.busy[id]
+		if done == nil {
+			unlock := d.claim(id)
+			d.mu.Unlock()
 			return unlock, nil
 		}
+		d.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		case <-done:
 		}
 	}
+	return nil, ctx.Err()
 }
 
 // Running 表示正在提交，不是上次中断留下的。
 func (d *Desk) Running(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.busy[id]
+	return d.busy[id] != nil
 }
 
 // Health 检查接进来的仓库能不能用，结果给后台的诊断看。
