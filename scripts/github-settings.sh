@@ -4,6 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 repo=repos/VOD-Studio/MofuBot-Plugins
 gh api "$repo/branches/main" --silent
+# 旧仓库可能只开放合并提交。先让仓库支持压缩合并，再收紧主线规则。
+gh api -X PATCH "$repo" -F allow_squash_merge=true --silent
 for file in .github/rulesets/*.json; do
     name=$(jq -r .name "$file")
     id=$(gh api "$repo/rulesets?includes_parents=false&per_page=100" | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')
@@ -17,8 +19,10 @@ gh api -X PATCH "$repo" --silent --input - <<'JSON'
 {
   "default_branch": "main",
   "delete_branch_on_merge": true,
-  "allow_merge_commit": true,
-  "allow_squash_merge": false,
+  "allow_merge_commit": false,
+  "allow_squash_merge": true,
+  "squash_merge_commit_title": "PR_TITLE",
+  "squash_merge_commit_message": "BLANK",
   "allow_rebase_merge": false,
   "security_and_analysis": {
     "secret_scanning": {"status": "enabled"},

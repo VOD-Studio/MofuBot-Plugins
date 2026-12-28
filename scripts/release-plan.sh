@@ -36,12 +36,24 @@ if ! git diff --quiet "$base" HEAD -- releases.json && git cat-file -e "$base:re
     if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
         pulls=$(jq -c '[.pull_request]' "$GITHUB_EVENT_PATH")
     else
-        pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -c --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .merge_commit_sha == $sha)]')
+        # 压缩合并后原提交不在主线历史中。按发布分支查已合并的 PR，不解析提交标题。
+        [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git show -s --format=%P HEAD) == "$base" ]] || fail '发布提交必须从主线基线压缩合并'
+        pulls=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" --paginate -F per_page=100 \
+            -f state=closed -f base=main -f "head=${GITHUB_REPOSITORY%/*}:release/plugins" |
+            jq -sc --arg sha "$GITHUB_SHA" '[.[][] | select(.merged_at != null and .merge_commit_sha == $sha)]')
     fi
     head=$(jq -er --arg repo "$GITHUB_REPOSITORY" '[.[] | select(.user.login == "github-actions[bot]" and .base.ref == "main" and .head.repo.full_name == $repo and .head.ref == "release/plugins")]
         | select(length == 1) | .[0].head.sha | select(test("^[0-9a-f]{40}$"))' <<< "$pulls") || fail '必须由同仓机器人通过 release/plugins 发起发布'
-    [[ $(git show -s --format=%P "$head") == "$base" ]] || fail '发布 PR 已过期，请等待重新汇总'
-    [[ $(git show -s --format=%P HEAD) == "$base $head" && $(git rev-parse 'HEAD^{tree}') == "$(git rev-parse "$head^{tree}")" ]] || fail '合并结果与发布 PR 不一致'
+    tree=$(git rev-parse 'HEAD^{tree}')
+    if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+        # pull_request 检出的是 GitHub 构造的双亲预合并提交，不是最终的压缩提交。
+        [[ $(git show -s --format=%P HEAD) == "$base $head" ]] || fail '预合并提交与发布 PR 不一致'
+        snapshot=$(git show -s --format='%P %T' "$head")
+    else
+        snapshot=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" |
+            jq -er --arg head "$head" 'select(.sha == $head and (.parents | length) == 1) | "\(.parents[0].sha) \(.tree.sha)"')
+    fi
+    [[ $snapshot == "$base $tree" ]] || fail '发布 PR 已过期或合并内容与发布 PR 不一致'
     plan=release
 elif [[ ${GITHUB_HEAD_REF:-} == release/plugins ]]; then
     fail '发布分支必须汇总待发布版本'
