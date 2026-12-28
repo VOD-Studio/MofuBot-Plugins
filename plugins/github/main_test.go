@@ -151,7 +151,11 @@ func newHub(t *testing.T) *hub {
 		if r.URL.Query().Get("branch") != "dev" {
 			t.Error("看错了分支：" + r.URL.RawQuery)
 		}
-		reply(w, map[string]any{"workflow_runs": h.runs})
+		if r.URL.Query().Get("created") == "" {
+			t.Error("没有说从什么时候算起，会一直翻到最早的")
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		reply(w, map[string]any{"workflow_runs": h.runs[min(len(h.runs), (page-1)*100):min(len(h.runs), page*100)]})
 	})
 	mux.HandleFunc("POST /repos/o/app/issues", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
