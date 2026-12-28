@@ -1,4 +1,10 @@
 {
+  "1.2.0": {
+    "min_mofubot": "0.2.35",
+    "en": "Repository news in any chat: releases, new issues and pull requests, checks failing or recovering, and an optional daily digest. Turn each on per chat in the admin panel.",
+    "zh": "新增仓库通知：新版本、新 issue、新 PR、检查失败和恢复，还可以每天发一份简报。在后台按群分别打开。",
+    "ja": "リポジトリの通知を追加：リリース、新しい issue と PR、CI の失敗と復旧、毎日のまとめ。管理画面でグループごとに選べます。"
+  },
   "1.1.0": {
     "min_mofubot": "0.2.35",
     "en": "/issues lists, searches and opens issues in the chat, where admins can comment, close and reopen. People hear back when their issue gets a reply, is closed, or ships in a release.",

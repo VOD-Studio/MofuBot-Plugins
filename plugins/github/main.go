@@ -13,6 +13,7 @@ import (
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
 )
 
 func main() { newPlugin(&issue.Desk{}, &follow.Follow{}).Serve() }
@@ -20,7 +21,8 @@ func main() { newPlugin(&issue.Desk{}, &follow.Follow{}).Serve() }
 // newPlugin 装配插件。desk 里已经有 GitHub 时用它，测试用来换成假的。
 func newPlugin(desk *issue.Desk, track *follow.Follow) *plugin.Plugin {
 	track.Desk = desk
-	page := &board.Board{Desk: desk, Follow: track}
+	news := &notice.Notice{Desk: desk}
+	page := &board.Board{Desk: desk, Follow: track, Notice: news}
 	return &plugin.Plugin{
 		Init: func(_ context.Context, h *plugin.Host, p plugin.InitializeParams) error {
 			if p.DataDir == "" {
@@ -39,6 +41,7 @@ func newPlugin(desk *issue.Desk, track *follow.Follow) *plugin.Plugin {
 			}
 			page.Zone = zone
 			track.Init(h)
+			news.Init(h, zone)
 			return desk.Init(h, p.DataDir, zone)
 		},
 		Commands: []plugin.Command{{
@@ -74,10 +77,13 @@ func newPlugin(desk *issue.Desk, track *follow.Follow) *plugin.Plugin {
 			return desk.Press(ctx, p)
 		},
 		OnSchedule: func(ctx context.Context, p plugin.ScheduleFireParams) error {
-			if p.ID != follow.ScheduleID {
-				return nil
+			switch p.ID {
+			case follow.ScheduleID:
+				return track.Check(ctx)
+			case notice.ScheduleID:
+				return news.Check(ctx)
 			}
-			return track.Check(ctx)
+			return nil
 		},
 		UI:     []plugin.UIHandler{page.Handler()},
 		Health: desk.Health,

@@ -285,7 +285,7 @@ func (f *Follow) progress(ctx context.Context, repo string, v gh.Issue, w *watch
 				continue
 			}
 			if n++; n <= 3 {
-				lines = append(lines, c.User.Login+" 说："+plain(c.Body, 200))
+				lines = append(lines, c.User.Login+" 说："+issue.Plain(c.Body, 200))
 			}
 		}
 		if n > 3 {

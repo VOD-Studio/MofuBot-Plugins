@@ -1,22 +1,22 @@
 {
   "id": "github",
   "name": "GitHub",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "min_mofubot": "0.2.35",
   "requires": [
     "storage/1",
     "ui.tree/1",
     "chat/1"
   ],
-  "description": "Turn what people report in a chat into GitHub issues, with the repository's templates, pictures and videos, then search and follow them. Masks private details and posts only after an admin confirms.",
+  "description": "Turn what people report in a chat into GitHub issues, with the repository's templates, pictures and videos, search and follow them, and get repository news in the chat. Masks private details and posts only after an admin confirms.",
   "locales": {
     "zh": {
       "name": "GitHub",
-      "description": "把群里的反馈整理成 GitHub issue，再在群里查看、回复，有进展时告诉反馈的人。套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
+      "description": "把群里的反馈整理成 GitHub issue，在群里查看、回复，有进展时告诉反馈的人，还能通知新版本、新 issue、新 PR 和检查失败。套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
     },
     "ja": {
       "name": "GitHub",
-      "description": "グループの報告を GitHub の issue にまとめ、検索や返信、進展の通知もできます。テンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
+      "description": "グループの報告を GitHub の issue にまとめ、検索や返信、進展やリリースなどの通知もできます。テンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
     }
   },
   "icon": "doc",
@@ -45,10 +45,10 @@
     },
     {
       "id": "chat.send",
-      "reason": "Asks for missing details and consent, and posts the issue link.",
+      "reason": "Asks for missing details and consent, and posts issue links and the repository news you turn on.",
       "locales": {
-        "zh": "询问缺少的信息和是否同意公开，并发送 issue 的链接。",
-        "ja": "足りない情報や公開の同意を尋ね、issue のリンクを送ります。"
+        "zh": "询问缺少的信息和是否同意公开，并发送 issue 的链接和你打开的仓库通知。",
+        "ja": "足りない情報や公開の同意を尋ね、issue のリンクと、有効にしたリポジトリの通知を送ります。"
       }
     },
     {
@@ -63,10 +63,10 @@
     {
       "id": "schedule",
       "optional": true,
-      "reason": "Checks every 10 minutes whether posted issues have replies or were closed.",
+      "reason": "Checks posted issues every 10 minutes for replies, and repositories every 5 minutes for news.",
       "locales": {
-        "zh": "每 10 分钟看一遍提交过的 issue 有没有回复或关闭。",
-        "ja": "投稿した issue に返信やクローズがないか 10 分ごとに確認します。"
+        "zh": "每 10 分钟看一遍提交过的 issue 有没有进展，每 5 分钟看一遍仓库有没有新动态。",
+        "ja": "投稿した issue の進展を 10 分ごと、リポジトリの新しい動きを 5 分ごとに確認します。"
       }
     }
   ],
@@ -97,15 +97,15 @@
       "key": "timezone",
       "label": "Time zone",
       "type": "text",
-      "help": "Used for times such as /issue 14:00-14:30. Use an IANA name such as Asia/Shanghai.",
+      "help": "Used for times such as /issue 14:00-14:30 and the daily digest. Use an IANA name such as Asia/Shanghai.",
       "locales": {
         "zh": {
           "label": "时区",
-          "help": "/issue 14:00-14:30 里的时间按它算。填写 IANA 时区名称，例如 Asia/Shanghai。"
+          "help": "/issue 14:00-14:30 里的时间和每天的简报按它算。填写 IANA 时区名称，例如 Asia/Shanghai。"
         },
         "ja": {
           "label": "タイムゾーン",
-          "help": "/issue 14:00-14:30 のような時刻に使います。Asia/Shanghai のような IANA の名前を書きます。"
+          "help": "/issue 14:00-14:30 のような時刻と毎日のまとめに使います。Asia/Shanghai のような IANA の名前を書きます。"
         }
       },
       "default": "Asia/Shanghai"

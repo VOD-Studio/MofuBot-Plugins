@@ -53,6 +53,34 @@ type Settings struct {
 	Locked bool `json:"locked,omitempty"`
 	// Silent 表示 issue 有进展时不告诉反馈的人。
 	Silent bool `json:"silent,omitempty"`
+	// Notices 是往哪里发仓库的动态。
+	Notices []Notice `json:"notices,omitempty"`
+}
+
+// 可以通知的动态。
+const (
+	OnRelease    = "release"
+	OnPrerelease = "prerelease"
+	OnIssue      = "issue"
+	OnPull       = "pull"
+	OnFailure    = "failure"
+	OnDigest     = "digest"
+)
+
+// Notice 是把一个仓库的动态发到一个群或私聊。同一个地方和仓库只有一条。
+type Notice struct {
+	Room plugin.RoomRef `json:"room"`
+	Name string         `json:"name"`
+	// Direct 表示是和管理员的私聊。
+	Direct bool     `json:"direct,omitempty"`
+	Repo   string   `json:"repo"`
+	On     []string `json:"on,omitempty"`
+	// Since 是每一样从什么时候打开的，在那以前的不发。
+	Since map[string]time.Time `json:"since,omitempty"`
+	// Versions 区分取消后重新打开的通知，包括简报。
+	Versions map[string]string `json:"versions,omitempty"`
+	// Digest 是几点发前一天的简报，-1 表示不发。
+	Digest int `json:"digest"`
 }
 
 // Key 是一个群在 Settings.Rooms 里的键。

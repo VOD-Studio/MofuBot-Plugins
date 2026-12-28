@@ -240,20 +240,6 @@ func state(i gh.Issue) string {
 	return "已解决"
 }
 
-var (
-	hidden  = regexp.MustCompile(`(?s)<!--.*?-->`)
-	picture = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)|(?m)^https://github\.com/user-attachments/\S+$`)
-	blank   = regexp.MustCompile(`\n{3,}`)
-)
-
-// plain 把 Markdown 正文写成适合群里看的几行，别人写的内容也遮一遍。
-func plain(s string, n int) string {
-	s = hidden.ReplaceAllString(strings.ReplaceAll(s, "\r\n", "\n"), "")
-	s = picture.ReplaceAllString(s, "［图片］")
-	s = strings.ReplaceAll(strings.ReplaceAll(s, "_No response_", "没有填"), "### ", "")
-	return issue.Clip(redact.Text(strings.TrimSpace(blank.ReplaceAllString(s, "\n\n"))), n)
-}
-
 func (f *Follow) one(ctx context.Context, id string, v view, set issue.Settings) (string, [][]plugin.ChatButton, error) {
 	i, err := f.Desk.GitHub.Get(ctx, v.Repo, v.Number)
 	if err != nil {
@@ -274,14 +260,14 @@ func (f *Follow) one(ctx context.Context, id string, v view, set issue.Settings)
 			{Text: "发表", Data: "post:" + id}, {Text: "算了", Data: "back:" + id},
 		}}, nil
 	}
-	if text := plain(i.Body, 600); text != "" {
+	if text := issue.Plain(i.Body, 600); text != "" {
 		b.WriteString("\n\n" + text)
 	}
 	if i.Comments > 0 {
 		// 只要最后一条。
 		if list, err := f.Desk.GitHub.Comments(ctx, v.Repo, v.Number, i.Updated.Add(-30*24*time.Hour)); err == nil && len(list) > 0 {
 			last := list[len(list)-1]
-			fmt.Fprintf(&b, "\n\n最近一条评论，%s：%s", last.User.Login, plain(last.Body, 300))
+			fmt.Fprintf(&b, "\n\n最近一条评论，%s：%s", last.User.Login, issue.Plain(last.Body, 300))
 		}
 	}
 	rows := [][]plugin.ChatButton{{{Text: "在 GitHub 上看", URL: i.URL}}}

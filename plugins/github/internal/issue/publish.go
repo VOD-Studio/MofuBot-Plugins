@@ -469,7 +469,10 @@ func (v *Draft) forget() {
 	v.Lines, v.Files, v.Media, v.Values, v.Similar, v.ModelSources = nil, nil, nil, nil, nil, nil
 }
 
-func mark(id string) string { return "<!-- mofubot-issue: " + id + " -->" }
+// Mark 开头的注释说明 issue 是这里提交的。
+const Mark = "<!-- mofubot-issue: "
+
+func mark(id string) string { return Mark + id + " -->" }
 
 // landed 找上次提交有没有写进去。
 func (d *Desk) landed(ctx context.Context, v Draft) (gh.Issue, error) {
@@ -560,11 +563,7 @@ func (d *Desk) finish(ctx context.Context, v Draft, n int, address string) error
 		return err
 	}
 	v.State, v.Number, v.URL = Posted, n, address
-	if v.Card != "" {
-		if err := d.show(ctx, v.ID); err != nil {
-			return err
-		}
-	}
+	edited := v.Card != "" && d.editCard(ctx, &v)
 	text := fmt.Sprintf("已经提交到 GitHub：#%d\n%s", n, address)
 	if v.Target > 0 {
 		text = fmt.Sprintf("和 #%d 是同一个问题，已经补充到那里：\n%s", n, address)
@@ -572,7 +571,11 @@ func (d *Desk) finish(ctx context.Context, v Draft, n int, address string) error
 	if len(v.People) > v.Reporter {
 		text = v.People[v.Reporter].mention() + " " + text
 	}
-	d.post(ctx, &v, text, nil)
+	if sent := d.post(ctx, &v, text, nil); (edited || sent != "") && v.Target == 0 {
+		if err := d.update(ctx, v.ID, func(x *Draft) { x.Receipt = true }); err != nil {
+			slog.Warn("没有记下群里的提交回执", "draft", v.ID, "error", err)
+		}
+	}
 	d.discard(ctx, v)
 	return nil
 }
@@ -588,8 +591,7 @@ func (d *Desk) sweep(id string, stay map[string]bool) {
 	}
 }
 
-// Rooms 列出能用的群。
+// Rooms 列出机器人在的群和私聊。
 func (d *Desk) Rooms(ctx context.Context) ([]plugin.ChatRoom, error) {
-	list, err := d.host.ChatRooms(ctx, plugin.ChatRoomsParams{})
-	return slices.DeleteFunc(list, func(r plugin.ChatRoom) bool { return r.Direct }), err
+	return d.host.ChatRooms(ctx, plugin.ChatRoomsParams{})
 }

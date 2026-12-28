@@ -296,14 +296,11 @@ func (d *Desk) show(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	text, buttons := v.card()
 	if v.Card != "" {
-		err := d.host.ChatEdit(ctx, plugin.ChatEditParams{Room: v.Room, MessageID: v.Card, Text: text, Mentions: v.mentions(), Buttons: buttons})
-		if err != nil {
-			slog.Warn("没有更新群里的消息", "draft", id, "error", err)
-		}
+		d.editCard(ctx, &v)
 		return nil
 	}
+	text, buttons := v.card()
 	card := d.post(ctx, &v, text, buttons)
 	if card == "" {
 		return nil
@@ -313,6 +310,15 @@ func (d *Desk) show(ctx context.Context, id string) error {
 	}
 	_, err = d.Edit(ctx, id, func(x *Draft) error { x.Card = card; return nil })
 	return err
+}
+
+func (d *Desk) editCard(ctx context.Context, v *Draft) bool {
+	text, buttons := v.card()
+	if err := d.host.ChatEdit(ctx, plugin.ChatEditParams{Room: v.Room, MessageID: v.Card, Text: text, Mentions: v.mentions(), Buttons: buttons}); err != nil {
+		slog.Warn("没有更新群里的消息", "draft", v.ID, "error", err)
+		return false
+	}
+	return true
 }
 
 // Message 接住群友对那条消息的回复，其他消息不管。

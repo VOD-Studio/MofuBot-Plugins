@@ -17,6 +17,7 @@ import (
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/form"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
 )
 
 const pageSize = 30
@@ -25,6 +26,7 @@ const pageSize = 30
 type Board struct {
 	Desk   *issue.Desk
 	Follow *follow.Follow
+	Notice *notice.Notice
 	Zone   *time.Location
 }
 
@@ -37,6 +39,7 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	l := lang(r.Lang)
 	v := ui.View{Nav: []ui.NavItem{
 		{Label: l.t("草稿", "Drafts", "下書き"), To: "/", Icon: "list"},
+		{Label: l.t("通知", "Notices", "通知"), To: "/notices", Icon: "bell"},
 		{Label: l.t("仓库和群", "Repositories and chats", "リポジトリとグループ"), To: "/settings", Icon: "sliders"},
 	}}
 	var err error
@@ -44,6 +47,8 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	switch {
 	case parts[0] == "settings":
 		v.Children, err = b.settings(ctx, l)
+	case parts[0] == "notices":
+		v.Children, err = b.notices(ctx, l)
 	case parts[0] == "draft" && len(parts) == 2:
 		v.Children, err = b.draft(ctx, l, parts[1])
 	case parts[0] == "draft" && len(parts) == 4 && parts[2] == "media":
@@ -694,6 +699,7 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 		ui.Text{Style: "note", Text: l.t("选了仓库的群才能用 /issue。选了几个时，默认用最上面的，也可以写 /issue 仓库名。", "Only chats with a repository can use /issue. With several, the first is the default, or write /issue and the repository name.", "リポジトリを選んだグループだけが /issue を使えます。複数あるときは一番上が既定で、/issue のあとにリポジトリ名も書けます。")})
 
 	rooms, err := b.Desk.Rooms(ctx)
+	rooms = slices.DeleteFunc(rooms, func(r plugin.ChatRoom) bool { return r.Direct })
 	fields := ui.Nodes{}
 	switch {
 	case err != nil:
@@ -739,6 +745,10 @@ func (b *Board) schedule(ctx context.Context, l lang) string {
 	if b.Follow.Arrange(ctx) == nil {
 		return ""
 	}
+	return l.unscheduled()
+}
+
+func (l lang) unscheduled() string {
 	return l.t("要先在插件的权限里允许“定时任务”。", "Allow scheduled tasks in the plugin's permissions first.", "先にプラグインの権限で定期実行を許可してください。")
 }
 
@@ -823,6 +833,7 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 					s.Rooms[k] = v
 				}
 			}
+			s.Notices = slices.DeleteFunc(s.Notices, func(v issue.Notice) bool { return v.Repo == repo })
 			return nil
 		})
 	case "rules":
@@ -859,6 +870,9 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 			}
 			return nil
 		})
+	}
+	if out, ok, err := b.actNotice(ctx, l, r); ok {
+		return out, err
 	}
 	return ui.Reply{}, errors.New(l.t("没有这个操作", "Unknown action", "この操作はありません"))
 }

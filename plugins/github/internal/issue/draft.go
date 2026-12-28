@@ -87,6 +87,8 @@ type Draft struct {
 
 	Number int    `json:"number,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// Receipt 只在原群成功收到提交结果后记录。
+	Receipt bool `json:"receipt,omitempty"`
 }
 
 // Party 是话被收进来的一个人。
