@@ -41,9 +41,10 @@ type hub struct {
 	private bool
 	refuse  int
 	// talk 是 issue 下面的评论。
-	talk     map[string][]gh.Issue
-	releases []gh.Release
-	runs     []gh.Run
+	talk          map[string][]gh.Issue
+	releases      []gh.Release
+	runs          []gh.Run
+	actionsStatus int
 	// down 表示搜索暂时用不了。
 	down bool
 	// found 按搜索条件里的词返回数量。
@@ -148,6 +149,10 @@ func newHub(t *testing.T) *hub {
 		reply(w, map[string]any{"items": []gh.Issue{}})
 	})
 	mux.HandleFunc("GET /repos/o/app/actions/runs", func(w http.ResponseWriter, r *http.Request) {
+		if h.actionsStatus != 0 {
+			w.WriteHeader(h.actionsStatus)
+			return
+		}
 		if r.URL.Query().Get("branch") != "dev" {
 			t.Error("看错了分支：" + r.URL.RawQuery)
 		}
@@ -234,7 +239,10 @@ type group struct {
 	model   func(plugin.HostGenerateParams) string
 	prompts []string
 	// shy 表示机器人不能私聊别人。
-	shy bool
+	shy        bool
+	extraRooms []plugin.ChatRoom
+	failSend   func(plugin.ChatSendParams) bool
+	failEdit   bool
 }
 
 var (
@@ -275,6 +283,9 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 		if in.Person != "" && g.shy {
 			return nil, errShy
 		}
+		if g.failSend != nil && g.failSend(in) {
+			return nil, errors.New("消息没有发出去")
+		}
 		g.sent = append(g.sent, in)
 		return plugin.ChatSent{Room: in.Room, MessageID: strconv.Itoa(900 + len(g.sent))}, nil
 	case plugin.MethodHostChatEdit:
@@ -282,12 +293,15 @@ func (g *group) host(_ context.Context, method string, raw json.RawMessage) (any
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, err
 		}
+		if g.failEdit {
+			return nil, errors.New("消息没有更新")
+		}
 		g.edits = append(g.edits, in)
 		return struct{}{}, nil
 	case plugin.MethodHostScheduleSet:
 		return plugin.ScheduleEntry{}, nil
 	case plugin.MethodHostChatRooms:
-		return []plugin.ChatRoom{{RoomRef: room, Name: "用户群", Platform: "Telegram"}, {RoomRef: private, Name: "站长", Platform: "Telegram", Direct: true}}, nil
+		return append([]plugin.ChatRoom{{RoomRef: room, Name: "用户群", Platform: "Telegram"}, {RoomRef: private, Name: "站长", Platform: "Telegram", Direct: true}}, g.extraRooms...), nil
 	case plugin.MethodHostGenerate:
 		var in plugin.HostGenerateParams
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -318,6 +332,7 @@ type bench struct {
 	desk  *issue.Desk
 	track *follow.Follow
 	now   time.Time
+	store string
 }
 
 func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
@@ -329,7 +344,8 @@ func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 	client.API, client.Uploads = b.hub.URL, b.hub.URL
 	b.now = start.Add(20 * time.Minute)
 	b.desk, b.track = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}
-	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host})
+	b.store = t.TempDir()
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host, StoreDir: b.store})
 	b.act("add", nil, map[string]any{"repo": "https://github.com/o/app"})
 	b.act("rules", nil, map[string]any{"room:s|telegram:-1001": []any{"o/app"}, "who": "everyone", "ask": true})
 	return b

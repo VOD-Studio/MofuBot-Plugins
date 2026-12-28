@@ -1,13 +1,16 @@
 package main
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
+	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
@@ -65,7 +68,7 @@ func TestNews(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	text := got[0].Text
-	if got[0].Room != room || !got[0].NoPreview || !strings.Contains(text, "发布了 v2") || !strings.Contains(text, "断线") || !strings.Contains(text, "#11") || strings.Contains(text, "#10") || strings.Contains(text, "#12") || strings.Contains(text, "检查") {
+	if got[0].Room != room || !got[0].NoPreview || !strings.Contains(text, "发布了 v2") || !strings.Contains(text, "断线") || !strings.Contains(text, "#11") || !strings.Contains(text, "#10") || strings.Contains(text, "#12") || strings.Contains(text, "检查") {
 		t.Error(text)
 	}
 	text = got[1].Text
@@ -187,5 +190,186 @@ func TestDigest(t *testing.T) {
 	b.now = time.Date(2027, 1, 4, 22, 0, 0, 0, zone)
 	if got = b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "1 月 3 日 简报") {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestNewsIssueReceiptOnlyInOriginalGroup(t *testing.T) {
+	other := plugin.RoomRef{SiteID: room.SiteID, RoomID: "telegram:-1002"}
+	for _, tc := range []struct {
+		name       string
+		edit, send bool
+	}{
+		{name: "只有卡片更新成功", edit: true},
+		{name: "只有回复成功", send: true},
+		{name: "没有回执"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := story(t)
+			b.group.extraRooms = []plugin.ChatRoom{{RoomRef: other, Name: "另一个群", Platform: "Telegram"}}
+			b.notify(room, "-1", issue.OnIssue)
+			b.notify(other, "-1", issue.OnIssue)
+			b.press("张三三", "ok", false)
+			b.press("李四四", "ok", false)
+			d := b.only()
+			b.group.failEdit = !tc.edit
+			b.group.failSend = func(in plugin.ChatSendParams) bool {
+				return !tc.send && strings.Contains(in.Text, "已经提交到 GitHub")
+			}
+			b.act("submit", map[string]any{"id": d.ID}, map[string]any{"f:device": "测试设备", "f:version": "1.0"})
+			d = b.only()
+			if d.State != issue.Posted {
+				t.Fatalf("没有提交：%s %s", d.State, d.Note)
+			}
+			// 有人把本群 issue 的标记复制到另一份 issue，不算本群已经收到过。
+			b.hub.issues = append([]gh.Issue{{Number: 910, Title: "复制的标记", Body: b.hub.issues[0].Body, Created: b.hub.issues[0].Created}}, b.hub.issues...)
+			b.now = b.now.Add(time.Hour)
+			got := map[plugin.RoomRef]string{}
+			for _, msg := range b.look() {
+				got[msg.Room] = msg.Text
+			}
+			needle := "#" + strconv.Itoa(d.Number)
+			if !strings.Contains(got[other], needle) || strings.Contains(got[room], needle) == (tc.edit || tc.send) || !strings.Contains(got[room], "#910") {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestNoticeRetriesOnlyUnsentFragmentsAfterRestart(t *testing.T) {
+	b := setup(t)
+	b.notify(room, "-1", issue.OnRelease, issue.OnIssue, issue.OnPull)
+	b.notify(private, "-1", issue.OnRelease, issue.OnIssue, issue.OnPull)
+	b.now = b.now.Add(time.Hour)
+	for n := range 3 {
+		b.hub.releases = append(b.hub.releases, gh.Release{Tag: "1.2.3." + strconv.Itoa(4+n), Body: strings.Repeat("修", 500), URL: "https://github.com/o/app/releases/tag/" + strings.Repeat("v", 180), Published: b.now})
+	}
+	b.hub.issues = []gh.Issue{{Number: 201, Title: "跨分片 PR", Pull: &struct{}{}, Created: b.now}}
+	for n := range 5 {
+		b.hub.issues = append(b.hub.issues, gh.Issue{Number: 101 + n, Title: strings.Repeat("新", 100), URL: "https://github.com/o/app/issues/" + strings.Repeat("x", 280), Created: b.now})
+	}
+	b.group.failSend = func(in plugin.ChatSendParams) bool { return in.Room == room && strings.Contains(in.Text, "#201") }
+	err := b.FireSchedule(t.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID})
+	if err == nil {
+		t.Fatal("没有报告分片发送失败")
+	}
+	perRoom := map[plugin.RoomRef]string{}
+	for _, msg := range b.group.sent {
+		perRoom[msg.Room] += msg.Text
+	}
+	if !strings.Contains(perRoom[room], "1.2.3.4") || strings.Contains(perRoom[room], "#201") ||
+		!strings.Contains(perRoom[private], "1.2.3.4") || !strings.Contains(perRoom[private], "#201") {
+		t.Fatalf("%+v", perRoom)
+	}
+	n := len(b.group.sent)
+	b.now = b.now.Add(5 * time.Minute)
+	b.hub.issues = []gh.Issue{{Number: 202, Title: "后来才开的", Created: b.now}}
+	b.hub.releases = nil
+	if err := b.FireSchedule(t.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID}); err == nil {
+		t.Fatal("旧分片仍未发出去")
+	}
+	if got := b.group.sent[n:]; len(got) != 1 || got[0].Room != private || !strings.Contains(got[0].Text, "#202") {
+		t.Fatalf("另一个目标应正常收到新的动态：%+v", got)
+	}
+	// GitHub 不再返回之前的内容，后续两条都必须从持久化队列恢复。
+	b.hub.issues = nil
+	b.desk, b.track = &issue.Desk{GitHub: b.desk.GitHub, Now: func() time.Time { return b.now }}, &follow.Follow{}
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host, StoreDir: b.store})
+	b.group.failSend = nil
+	if got := b.look(); len(got) != 2 || got[0].Room != room || got[1].Room != room ||
+		!strings.Contains(got[0].Text, "#201") || strings.Contains(got[0].Text, "1.2.3.4") || !strings.Contains(got[1].Text, "#202") {
+		t.Fatalf("%+v", got)
+	}
+	if got := b.look(); len(got) != 0 {
+		t.Fatalf("重新发送了已经收到的消息：%+v", got)
+	}
+}
+
+func TestDigestRetriesOnlyFailedTargetPastWindow(t *testing.T) {
+	b := setup(t)
+	b.notify(room, "16")
+	b.notify(private, "16")
+	b.hub.releases = []gh.Release{{Tag: "1.2.3.4", Published: b.now}}
+	b.now = b.now.Add(26 * time.Hour)
+	b.group.failSend = func(in plugin.ChatSendParams) bool { return in.Room == room }
+	if err := b.FireSchedule(t.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID}); err == nil {
+		t.Fatal("没有报告简报发送失败")
+	}
+	if got := b.group.sent; len(got) != 1 || got[0].Room != private || !strings.Contains(got[0].Text, "发布了 1.2.3.4") {
+		t.Fatalf("%+v", got)
+	}
+	b.now = b.now.Add(10 * time.Hour)
+	b.hub.releases = nil // 重试已生成的那天的简报，不重新取数。
+	b.group.failSend = nil
+	if got := b.look(); len(got) != 1 || got[0].Room != room || !strings.Contains(got[0].Text, "12 月 28 日 简报") ||
+		!strings.Contains(got[0].Text, "发布了 1.2.3.4") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestNoticeDropsCancelledQueuedCategories(t *testing.T) {
+	for _, action := range []string{"关闭类别后重开", "退订后重订", "移除仓库后重新接入"} {
+		t.Run(action, func(t *testing.T) {
+			b := setup(t)
+			b.notify(room, "16", issue.OnRelease, issue.OnIssue)
+			b.hub.releases = []gh.Release{{Tag: "v2", Published: b.now.Add(time.Minute)}}
+			b.now = b.now.Add(26 * time.Hour)
+			b.hub.issues = append([]gh.Issue{{Number: 100, Title: "新的", Created: b.now.Add(-time.Minute)}}, b.hub.issues...)
+			b.group.failSend = func(in plugin.ChatSendParams) bool { return true }
+			if err := b.FireSchedule(t.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID}); err == nil {
+				t.Fatal("没有报告发送失败")
+			}
+			switch action {
+			case "关闭类别后重开":
+				b.notify(room, "-1", issue.OnIssue)
+			case "退订后重订":
+				b.act("unnotice", map[string]any{"key": issue.Key(room) + "|o/app"}, nil)
+			case "移除仓库后重新接入":
+				b.act("remove", map[string]any{"repo": "o/app"}, nil)
+				b.act("add", nil, map[string]any{"repo": "https://github.com/o/app"})
+			}
+			b.notify(room, "16", issue.OnRelease, issue.OnIssue)
+			b.group.failSend = nil
+			got := b.look()
+			if action == "关闭类别后重开" {
+				if len(got) != 1 || !strings.Contains(got[0].Text, "#100") || strings.Contains(got[0].Text, "v2") {
+					t.Fatalf("应保留没有关闭的类别：%+v", got)
+				}
+			} else if len(got) != 0 {
+				t.Fatalf("发出了取消的消息：%+v", got)
+			}
+		})
+	}
+}
+
+func TestNoticeActionsAccessLossDoesNotLoseOrBlockNews(t *testing.T) {
+	b := setup(t)
+	b.notify(room, "-1", issue.OnFailure, issue.OnRelease)
+	b.now = b.now.Add(time.Hour)
+	b.hub.runs = []gh.Run{{Name: "CI", Conclusion: "failure", Updated: b.now}}
+	if got := b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "CI 失败了") {
+		t.Fatalf("%+v", got)
+	}
+	b.now = b.now.Add(5 * time.Minute)
+	b.hub.actionsStatus = http.StatusForbidden
+	b.hub.releases = []gh.Release{{Tag: "v2", Published: b.now}}
+	err := b.FireSchedule(t.Context(), plugin.ScheduleFireParams{ID: notice.ScheduleID})
+	if err == nil || !strings.Contains(err.Error(), "Actions") {
+		t.Fatalf("没有报告 Actions 权限错误：%v", err)
+	}
+	if got := b.group.sent[1:]; len(got) != 1 || !strings.Contains(got[0].Text, "发布了 v2") || strings.Contains(got[0].Text, "恢复") {
+		t.Fatalf("%+v", got)
+	}
+	if page := b.page("/notices"); !strings.Contains(page, "无法读取 GitHub Actions") {
+		t.Fatal(page)
+	}
+
+	b.now = b.now.Add(5 * time.Minute)
+	b.hub.actionsStatus = 0
+	b.hub.runs = append([]gh.Run{{Name: "CI", Conclusion: "success", Updated: b.now}}, b.hub.runs...)
+	if got := b.look(); len(got) != 1 || !strings.Contains(got[0].Text, "CI 恢复了") || strings.Contains(got[0].Text, "发布了 v2") {
+		t.Fatalf("%+v", got)
+	}
+	if page := b.page("/notices"); strings.Contains(page, "无法读取 GitHub Actions") {
+		t.Fatal(page)
 	}
 }

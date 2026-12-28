@@ -63,6 +63,7 @@ const (
 	OnIssue   = "issue"
 	OnPull    = "pull"
 	OnFailure = "failure"
+	OnDigest  = "digest"
 )
 
 // Notice 是把一个仓库的动态发到一个群或私聊。同一个地方和仓库只有一条。
@@ -75,6 +76,8 @@ type Notice struct {
 	On     []string `json:"on,omitempty"`
 	// Since 是每一样从什么时候打开的，在那以前的不发。
 	Since map[string]time.Time `json:"since,omitempty"`
+	// Versions 区分取消后重新打开的通知，包括简报。
+	Versions map[string]string `json:"versions,omitempty"`
 	// Digest 是几点发前一天的简报，-1 表示不发。
 	Digest int `json:"digest"`
 }
