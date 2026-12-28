@@ -7,7 +7,7 @@
 1. 从 `main` 拉分支。使用 `go.mod` 指定的 Go 版本，准备 Git、Make、Bash、jq、ShellCheck、unzip 和 shasum。仓库依赖已发布的 [Go 插件 SDK](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md)，无需检出主程序。
 2. 按下方规范在 `plugins/<id>/` 内开发。目录名和清单的 `id` 必须一致。写明命令、配置、联网时会发送的数据和数据源的使用条件，更新[中文](README.md)和[英文](README.en.md)列表。
 3. 提高受影响插件的 `major.minor.patch` 版本。例如修改 `internal/dates` 时，万年历和摸鱼日历都要升版。外部模块升级也要检查使用者。只改测试、文档或交付流程不需要给插件升版。
-4. 提交和 PR 标题用 `feat(weather): 支持按地区查天气` 这样的格式。PR 同步最新 `main`，通过 `CI OK`，解决评审讨论后用合并提交合入。
+4. 提交和 PR 标题采用 Conventional Commits 格式，例如 `feat(weather): support regional forecasts`。同步最新 `main`、通过 `CI OK` 并解决评审讨论后，使用 **Squash and merge** 合入。主线每个 PR 保留一条提交，默认使用 PR 标题。
 
 ## 官方插件的目录和依赖
 
