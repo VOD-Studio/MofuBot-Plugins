@@ -64,6 +64,16 @@ func TestDocs(t *testing.T) {
 			t.Errorf("%q：%s", reply, got)
 		}
 	}
+	// 只留有依据的话。
+	reply = "步骤如下：\n- 打开“配置”。点加号 [1]。然后重启手机。\n- 找客服要激活码\n- 乱标的 [66]\nMISSING: 能不能批量导入"
+	if got = ask("怎么导入订阅"); !strings.HasPrefix(got, "步骤如下：\n- 打开“配置”。点加号 [1]。\n文档里没有写：能不能批量导入\n\n出处：") {
+		t.Error(got)
+	}
+	reply = "NONE"
+	if got = ask("最新版本是多少"); !strings.Contains(got, "releases/tag/v2.0") {
+		t.Error(got)
+	}
+
 	// 没有命中时，最新版本仍然可以回答。
 	reply = "最新是 v2.0 [1]"
 	if got = ask("zzz"); !strings.Contains(asked[len(asked)-1], "最新的正式版本是 v2.0") {
@@ -108,7 +118,13 @@ func TestDocs(t *testing.T) {
 
 func TestDocsWithoutModel(t *testing.T) {
 	b := library(t)
-	if got := b.command(said(50, "张三三", "/docs 导入订阅")); !strings.Contains(got, "没有能用的模型") || !strings.Contains(got, "usage.md#导入订阅") {
+	if got := b.command(said(50, "张三三", "/docs 导入订阅")); !strings.Contains(got, "没有能用的模型") || !strings.Contains(got, "usage.md#导入订阅") || strings.Contains(got, "最新版本") {
+		t.Error(got)
+	}
+	b.hub.files, b.hub.wiki = nil, nil
+	b.hub.releases = []gh.Release{{Tag: "v2.0", Published: b.now, URL: "https://github.com/o/app/releases/tag/v2.0"}}
+	b.act("reread", map[string]any{"repo": "o/app"}, nil)
+	if got := b.command(said(50, "张三三", "/docs 最新版本")); !strings.Contains(got, "releases/tag/v2.0") {
 		t.Error(got)
 	}
 }
