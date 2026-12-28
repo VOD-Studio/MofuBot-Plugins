@@ -142,6 +142,28 @@ func TestNews(t *testing.T) {
 	}
 }
 
+func TestReleaseTagPrivacyInNewsAndDigest(t *testing.T) {
+	b := setup(t)
+	b.notify(room, "-1", issue.OnRelease)
+	b.notify(private, "16")
+	b.now = b.now.Add(time.Minute)
+	b.hub.releases = []gh.Release{
+		{Tag: "1.2.3.4", Published: b.now, URL: "https://github.com/o/app/releases/tag/1.2.3.4"},
+		{Tag: "build-jane@example.org", Published: b.now, URL: "https://github.com/o/app/releases/tag/build-jane%40example.org"},
+		{Tag: "token=private-value", Published: b.now, URL: "https://github.com/o/app/releases/tag/token%3Dprivate-value"},
+	}
+	b.now = b.now.Add(26 * time.Hour)
+	got := b.look()
+	if len(got) != 2 {
+		t.Fatalf("缺少动态或简报：%+v", got)
+	}
+	for _, msg := range got {
+		if strings.Contains(msg.Text, "jane") || strings.Contains(msg.Text, "private-value") || !strings.Contains(msg.Text, "1.2.3.4") || !strings.Contains(msg.Text, "已隐藏标签") {
+			t.Fatalf("应隐藏敏感标签和网址，保留四段版本号：%s", msg.Text)
+		}
+	}
+}
+
 func TestDigest(t *testing.T) {
 	b := setup(t) // 上海 14:20
 	b.notify(room, "9")

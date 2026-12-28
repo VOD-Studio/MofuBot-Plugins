@@ -177,14 +177,15 @@ func (t *target) news(releases []gh.Release, issues, pulls []gh.Issue, runs []gh
 			if count > 3 {
 				continue
 			}
-			name := "发布了 " + r.Tag
+			tag, link := r.ForChat(t.notice.Repo)
+			name := "发布了 " + tag
 			if r.Prerelease {
 				name += "（测试版）"
 			}
 			if notes := issue.Plain(r.Body, 500); notes != "" {
 				name += "\n" + notes
 			}
-			add(issue.OnRelease, name+"\n"+r.URL)
+			add(issue.OnRelease, name+"\n"+link)
 		}
 		if count > 3 {
 			add(issue.OnRelease, fmt.Sprintf("还有 %d 个版本：https://github.com/%s/releases", count-3, t.notice.Repo))
