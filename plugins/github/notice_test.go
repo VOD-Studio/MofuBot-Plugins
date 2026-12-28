@@ -10,6 +10,7 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/docs"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/follow"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
@@ -273,7 +274,8 @@ func TestNoticeRetriesOnlyUnsentFragmentsAfterRestart(t *testing.T) {
 	// GitHub 不再返回之前的内容，后续两条都必须从持久化队列恢复。
 	b.hub.issues = nil
 	b.desk, b.track = &issue.Desk{GitHub: b.desk.GitHub, Now: func() time.Time { return b.now }}, &follow.Follow{}
-	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host, StoreDir: b.store})
+	b.docs = &docs.Library{}
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track, b.docs), plugintest.Options{Host: b.group.host, StoreDir: b.store})
 	b.group.failSend = nil
 	if got := b.look(); len(got) != 2 || got[0].Room != room || got[1].Room != room ||
 		!strings.Contains(got[0].Text, "#201") || strings.Contains(got[0].Text, "1.2.3.4") || !strings.Contains(got[1].Text, "#202") {

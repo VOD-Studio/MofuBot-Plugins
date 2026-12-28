@@ -78,7 +78,7 @@ func newHub(t *testing.T) *hub {
 		if h.beforeRepo != nil {
 			h.beforeRepo()
 		}
-		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
+		reply(w, map[string]any{"id": 42, "full_name": "o/app", "private": h.private, "has_issues": true, "has_wiki": true, "default_branch": "dev", "permissions": map[string]bool{"push": true}})
 	})
 	mux.HandleFunc("GET /repos/o/app/contents/.github/ISSUE_TEMPLATE", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, []map[string]any{{"name": "bug_report.yml", "type": "file"}, {"name": "config.yml", "type": "file"}, {"name": "feature_request.yml", "type": "file"}})
@@ -418,9 +418,9 @@ func setup(t *testing.T, messages ...plugin.ChatMessage) *bench {
 	client := gh.New("token")
 	client.API, client.Uploads, client.Raw = b.hub.URL, b.hub.URL, b.hub.URL
 	b.now = start.Add(20 * time.Minute)
-	b.desk, b.track = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}
+	b.desk, b.track, b.docs = &issue.Desk{GitHub: client, Now: func() time.Time { return b.now }}, &follow.Follow{}, &docs.Library{}
 	b.store = t.TempDir()
-	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track), plugintest.Options{Host: b.group.host, StoreDir: b.store})
+	b.Session = plugintest.Start(t, newPlugin(b.desk, b.track, b.docs), plugintest.Options{Host: b.group.host, StoreDir: b.store})
 	b.act("add", nil, map[string]any{"repo": "https://github.com/o/app"})
 	b.act("rules", nil, map[string]any{"room:s|telegram:-1001": []any{"o/app"}, "who": "everyone", "ask": true})
 	return b
@@ -616,6 +616,7 @@ func TestWholeWay(t *testing.T) {
 	}
 	b.desk.Wait()
 	b.track.Wait()
+	b.docs.Wait()
 	b.press("张三三", "model", false)
 	b.press("张三三", "ok", false)
 	d = b.only()
