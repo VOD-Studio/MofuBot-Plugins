@@ -83,7 +83,7 @@ func (b *Board) list(ctx context.Context, l lang, r plugin.UIRequest) (ui.Nodes,
 	page = min(max(page, 1), (len(list)+pageSize-1)/pageSize+1)
 	from := min((page-1)*pageSize, len(list))
 	to := min(from+pageSize, len(list))
-	var items []ui.ListItem
+	items := make([]ui.ListItem, 0, to-from)
 	for _, d := range list[from:to] {
 		title := d.Title
 		if title == "" {
@@ -389,7 +389,7 @@ func (b *Board) source(l lang, d issue.Draft) ui.Nodes {
 		}
 		out = append(out, ui.Heading{Level: 3, Text: l.t("可能重复", "Possible duplicates", "重複の可能性")}, ui.List{ID: "similar", Items: items})
 	}
-	var said []ui.ListItem
+	said := make([]ui.ListItem, 0, len(d.Lines))
 	for i, m := range d.Lines {
 		who := d.People[m.By]
 		item := ui.ListItem{Key: strconv.Itoa(i), Title: who.Name, Text: m.Text}
@@ -672,7 +672,7 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 			"No GitHub token yet. Drafts for public repositories work, but nothing can be posted. Add a token in this plugin's settings.",
 			"GitHub のトークンが未設定です。公開リポジトリの下書きは作れますが、送信はできません。このプラグインの設定で入力してください。")}}})
 	}
-	var rows []ui.ListItem
+	rows := make([]ui.ListItem, 0, len(set.Repos))
 	for _, repo := range set.Repos {
 		row := ui.ListItem{Key: repo, Title: repo, Menu: []ui.MenuItem{
 			{Label: l.t("在 GitHub 上看", "View on GitHub", "GitHub で見る"), Icon: "external", Action: ui.Action{Href: "https://github.com/" + repo}},
