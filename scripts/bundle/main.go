@@ -214,6 +214,7 @@ func initialize(program string, m plugin.Manifest) (c plugin.Capabilities, err e
 			plugin.FeatureState, plugin.FeatureBehavior, plugin.FeatureVoice,
 			plugin.FeatureEvents, plugin.FeatureSchedule, plugin.FeatureNotify, plugin.FeatureServices,
 			plugin.FeatureBackground, plugin.FeatureHealth,
+			plugin.FeatureChat, plugin.FeatureModeration,
 		},
 		Granted: granted,
 	}
