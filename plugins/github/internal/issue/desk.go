@@ -49,6 +49,10 @@ type Settings struct {
 	Who string `json:"who,omitempty"`
 	// Quiet 表示不先问说话的人愿不愿意公开。
 	Quiet bool `json:"quiet,omitempty"`
+	// Locked 表示不让群管理员在群里评论、关闭和重新打开。
+	Locked bool `json:"locked,omitempty"`
+	// Silent 表示 issue 有进展时不告诉反馈的人。
+	Silent bool `json:"silent,omitempty"`
 }
 
 // Key 是一个群在 Settings.Rooms 里的键。

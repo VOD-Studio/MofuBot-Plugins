@@ -133,7 +133,7 @@ func describe(t form.Template) string {
 			fmt.Fprintf(&b, "，只能从这里%s：%s", how, strings.Join(names, " / "))
 		}
 		if f.Hint != "" {
-			b.WriteString("。" + clip(strings.Join(strings.Fields(f.Hint), " "), 300))
+			b.WriteString("。" + Clip(strings.Join(strings.Fields(f.Hint), " "), 300))
 		}
 		b.WriteByte('\n')
 	}
@@ -154,7 +154,7 @@ func (d *Desk) write(ctx context.Context, v *Draft, info Info) {
 	if len(info.Recent) > 0 {
 		b.WriteString("最近几个 issue 的标题，参考写法：\n")
 		for _, r := range info.Recent[:min(len(info.Recent), 8)] {
-			b.WriteString("- " + clip(redact.Text(r.Title), 100) + "\n")
+			b.WriteString("- " + Clip(redact.Text(r.Title), 100) + "\n")
 		}
 	}
 	b.WriteString("\n聊天记录：\n" + v.transcript(d.zone) + "\n")
@@ -325,7 +325,7 @@ func (v *Draft) plain(t form.Template, seed int) {
 	v.Form, v.Labels, v.Values = t, t.Labels, map[string]string{}
 	line := v.Lines[max(seed, 0)]
 	v.Seed, v.Reporter = line.ID, line.By
-	v.Title = heading(insert.ReplaceAllString(t.Title+clip(line.Text, 60), ""))
+	v.Title = heading(insert.ReplaceAllString(t.Title+Clip(line.Text, 60), ""))
 	var text strings.Builder
 	for _, l := range v.Lines {
 		if l.Text != "" {

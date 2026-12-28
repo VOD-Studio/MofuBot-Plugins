@@ -147,7 +147,7 @@ func (v *Draft) take(list []plugin.ChatMessage) {
 			continue // 转发者不能代替原作者同意，即使原作者的身份已隐藏
 		}
 		text := strings.TrimSpace(m.Text)
-		v.Lines = append(v.Lines, Line{ID: m.ID, By: v.party(m.Sender.ID), At: m.SentAt, Text: v.mask(clip(text, 1500)), Reply: m.ReplyTo})
+		v.Lines = append(v.Lines, Line{ID: m.ID, By: v.party(m.Sender.ID), At: m.SentAt, Text: v.mask(Clip(text, 1500)), Reply: m.ReplyTo})
 	}
 }
 
@@ -234,7 +234,7 @@ func (d *Desk) fetchLog(ctx context.Context, v *Draft, m plugin.ChatMessage, by 
 	if r := []rune(text); len(r) > maxLog {
 		text = "（前面的省略了）\n" + string(r[len(r)-maxLog:])
 	}
-	v.Files = append(v.Files, File{Line: m.ID, By: by, Name: v.mask(clip(a.Name, 60)), Text: text})
+	v.Files = append(v.Files, File{Line: m.ID, By: by, Name: v.mask(Clip(a.Name, 60)), Text: text})
 	return nil
 }
 
