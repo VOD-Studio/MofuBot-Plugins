@@ -179,7 +179,7 @@ func (g *Guard) logPage(ctx context.Context, r plugin.UIRequest, l tongue, group
 	group, state, after := r.Param("group", ""), r.Param("state", ""), r.Param("after", "")
 	now := g.now()
 	week, blocked, trial, waiting := now.Unix()-7*86400, 0, 0, 0
-	var items []ui.Moment
+	items := []ui.Moment{}
 	next := ""
 	err := each(ctx, g, cases, "", func(e plugin.Entry[Case]) bool {
 		c := e.Value
@@ -218,8 +218,10 @@ func (g *Guard) logPage(ctx context.Context, r plugin.UIRequest, l tongue, group
 	}
 	out := ui.Nodes{}
 	if len(groups) == 0 {
-		out = append(out, ui.Empty{Title: l.say("还没有看到群", "No groups yet", "グループがまだありません"), Icon: "plane",
-			Text: l.say("在 Telegram 里把机器人拉进群并设为管理员，打开“删除消息”和“封禁用户”。有人说话以后，群就会出现在这里。", "Add the bot to a Telegram group as an admin who can delete messages and ban users. The group shows up here once someone talks.", "Telegram のグループにボットを管理者として追加し、「メッセージの削除」と「ユーザーのブロック」を許可します。だれかが話すとここに表示されます。")})
+		out = append(out, ui.Empty{
+			Title: l.say("还没有看到群", "No groups yet", "グループがまだありません"), Icon: "plane",
+			Text: l.say("在 Telegram 里把机器人拉进群并设为管理员，打开“删除消息”和“封禁用户”。有人说话以后，群就会出现在这里。", "Add the bot to a Telegram group as an admin who can delete messages and ban users. The group shows up here once someone talks.", "Telegram のグループにボットを管理者として追加し、「メッセージの削除」と「ユーザーのブロック」を許可します。だれかが話すとここに表示されます。"),
+		})
 	} else if !set.Enforce && !set.Off {
 		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{
 			ui.Text{Style: "title", Text: l.say("试运行中：只记录，不动手", "Trial run: it only takes notes", "試運転中：記録だけで、何もしません")},
@@ -235,8 +237,13 @@ func (g *Guard) logPage(ctx context.Context, r plugin.UIRequest, l tongue, group
 		ui.Row{Wrap: true, Gap: ui.S, Children: ui.Nodes{
 			ui.Filter{ID: "group", Param: "group", Label: l.say("群", "Group", "グループ"), Value: group, Options: groupOptions(l, groups)},
 			ui.Filter{ID: "state", Param: "state", Label: l.say("状态", "Status", "状態"), Value: state, Options: []ui.Option{
-				{Value: "", Label: l.say("全部", "All", "すべて")}, {Value: Waiting, Label: l.say("等你看", "Needs a look", "確認待ち")}, {Value: Trial, Label: l.say("试运行", "Trial", "試運転")},
-				{Value: Done, Label: l.say("处理了", "Handled", "処理済み")}, {Value: Failed, Label: l.say("没有成功", "Failed", "失敗")}, {Value: Undone, Label: l.say("已撤销", "Undone", "取り消し済み")}, {Value: Ignored, Label: l.say("没问题", "Fine", "問題なし")},
+				{Value: "", Label: l.say("全部", "All", "すべて")},
+				{Value: Waiting, Label: l.say("等你看", "Needs a look", "確認待ち")},
+				{Value: Trial, Label: l.say("试运行", "Trial", "試運転")},
+				{Value: Done, Label: l.say("处理了", "Handled", "処理済み")},
+				{Value: Failed, Label: l.say("没有成功", "Failed", "失敗")},
+				{Value: Undone, Label: l.say("已撤销", "Undone", "取り消し済み")},
+				{Value: Ignored, Label: l.say("没问题", "Fine", "問題なし")},
 			}},
 		}},
 		ui.Timeline{ID: "log", Items: items, Page: &ui.Paging{Param: "after", Next: next}, Empty: ui.Nodes{ui.Empty{Title: l.say("没有记录", "Nothing here", "記録はありません"), Icon: "check"}}},
@@ -309,8 +316,10 @@ func (l tongue) item(id, action string, c Case) ui.MenuItem {
 		out.Label = l.say("移出群", "Remove from the group", "退出させる")
 	case Ban:
 		out.Label, out.Danger = l.say("封禁", "Ban", "BAN"), true
-		out.Action.Confirm = &ui.Confirm{Title: l.say("封禁 ", "Ban ", "BAN：") + plain(c.Person) + l.say("？", "?", ""), Label: l.say("封禁", "Ban", "BAN"), Danger: true,
-			Text: l.say("他在群里说过的话会全部消失，撤销以后也回不来。", "Everything they said in the group disappears, and undoing the ban doesn't bring it back.", "グループでの発言がすべて消え、BAN を取り消しても戻りません。")}
+		out.Action.Confirm = &ui.Confirm{
+			Title: l.say("封禁 ", "Ban ", "BAN：") + plain(c.Person) + l.say("？", "?", ""), Label: l.say("封禁", "Ban", "BAN"), Danger: true,
+			Text: l.say("他在群里说过的话会全部消失，撤销以后也回不来。", "Everything they said in the group disappears, and undoing the ban doesn't bring it back.", "グループでの発言がすべて消え、BAN を取り消しても戻りません。"),
+		}
 	}
 	return out
 }
@@ -320,16 +329,20 @@ func (g *Guard) peoplePage(ctx context.Context, l tongue, groups []plugin.ChatRo
 	for _, v := range groups {
 		names[Group{v.SiteID, v.GroupID}.key()] = v.Name
 	}
-	list := ui.List{ID: "people", Empty: ui.Nodes{ui.Empty{Title: l.say("还没有放行的人", "Nobody yet", "まだいません"), Icon: "persona",
-		Text: l.say("在记录的菜单里选“以后都放行这个人”，他说的话就不再检查。群主、管理员和老成员本来就不检查。", "Choose “Always trust this person” from an entry in the log. Owners, admins and long-time members are never checked.", "記録のメニューで「今後この人を許可」を選びます。オーナー、管理者、古参メンバーはもともと確認しません。")}}}
+	list := ui.List{ID: "people", Items: []ui.ListItem{}, Empty: ui.Nodes{ui.Empty{
+		Title: l.say("还没有放行的人", "Nobody yet", "まだいません"), Icon: "persona",
+		Text: l.say("在记录的菜单里选“以后都放行这个人”，他说的话就不再检查。群主、管理员和老成员本来就不检查。", "Choose “Always trust this person” from an entry in the log. Owners, admins and long-time members are never checked.", "記録のメニューで「今後この人を許可」を選びます。オーナー、管理者、古参メンバーはもともと確認しません。"),
+	}}}
 	err := each(ctx, g, people, "", func(e plugin.Entry[Person]) bool {
 		if !e.Value.Trusted {
 			return true
 		}
 		cut := strings.LastIndexByte(e.Key, '|')
 		id := e.Key[cut+1:]
-		list.Items = append(list.Items, ui.ListItem{Key: e.Key, Title: plain(plugin.ChatPerson{ID: id, Name: e.Value.Name, Username: e.Value.Username}), Text: names[e.Key[:max(cut, 0)]],
-			Menu: []ui.MenuItem{{Label: l.say("不再放行", "Stop trusting", "許可をやめる"), Action: ui.Action{Do: "distrust", Args: map[string]any{"key": e.Key}}}}})
+		list.Items = append(list.Items, ui.ListItem{
+			Key: e.Key, Title: plain(plugin.ChatPerson{ID: id, Name: e.Value.Name, Username: e.Value.Username}), Text: names[e.Key[:max(cut, 0)]],
+			Menu: []ui.MenuItem{{Label: l.say("不再放行", "Stop trusting", "許可をやめる"), Action: ui.Action{Do: "distrust", Args: map[string]any{"key": e.Key}}}},
+		})
 		return len(list.Items) < 200
 	})
 	return ui.Nodes{list}, err
