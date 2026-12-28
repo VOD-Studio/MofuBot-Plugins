@@ -118,6 +118,9 @@ func (f *Follow) Command(ctx context.Context, args string, s plugin.Scope) (plug
 }
 
 // reason 是能在群里说的原因。
+// headline 是给群里和模型看的标题，别人写的也遮一遍。
+func headline(i gh.Issue, n int) string { return issue.Clip(redact.Text(i.Title), n) }
+
 func reason(err error) string {
 	for _, e := range []error{gh.ErrToken, gh.ErrLimit, gh.ErrOffline} {
 		if errors.Is(err, e) {
@@ -200,7 +203,7 @@ func (f *Follow) list(ctx context.Context, id string, v view) (string, [][]plugi
 	b.WriteString("：\n")
 	var row []plugin.ChatButton
 	for _, i := range found[from:to] {
-		fmt.Fprintf(&b, "\n#%d %s", i.Number, issue.Clip(i.Title, 80))
+		fmt.Fprintf(&b, "\n#%d %s", i.Number, headline(i, 80))
 		if v.Query != "" {
 			b.WriteString("（" + state(i) + "）")
 		}
@@ -253,7 +256,7 @@ func (f *Follow) one(ctx context.Context, id string, v view, set issue.Settings)
 		return "", nil, err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d %s\n%s", i.Number, i.Title, state(i))
+	fmt.Fprintf(&b, "#%d %s\n%s", i.Number, headline(i, 256), state(i))
 	var labels []string
 	for _, l := range i.Labels {
 		labels = append(labels, l.Name)

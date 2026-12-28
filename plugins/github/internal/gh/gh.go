@@ -305,13 +305,13 @@ func (c *Client) Recent(ctx context.Context, repo string, n int) ([]Issue, error
 	return out, nil
 }
 
-// Search 在标题里找 issue。text 整个当作一个词，不能带进别的搜索条件。
+// Search 在标题里找 issue，text 里空格分开的词都要有。每个词加上引号，不能带进别的搜索条件。
 func (c *Client) Search(ctx context.Context, repo, text string) ([]Issue, error) {
-	text = strings.Join(strings.Fields(strings.NewReplacer(`"`, " ", `\`, " ").Replace(text)), " ")
-	if text == "" {
+	terms := strings.Fields(strings.NewReplacer(`"`, " ", `\`, " ").Replace(text))
+	if len(terms) == 0 {
 		return nil, nil
 	}
-	q := url.Values{"q": {`repo:` + repo + ` is:issue in:title "` + text + `"`}, "per_page": {"20"}}
+	q := url.Values{"q": {`repo:` + repo + ` is:issue in:title "` + strings.Join(terms, `" "`) + `"`}, "per_page": {"20"}}
 	var out struct{ Items []Issue }
 	err := c.get(ctx, "/search/issues?"+q.Encode(), &out)
 	return out.Items, err
@@ -337,20 +337,19 @@ func (c *Client) Listed(ctx context.Context, repo, state string, page, size int)
 	return slices.DeleteFunc(list, func(v Issue) bool { return v.Pull != nil }), len(list) == size, nil
 }
 
-// Changed 列出 since 之后有变化的 issue 和 PR，旧的在前，最多 300 个。
-func (c *Client) Changed(ctx context.Context, repo string, since time.Time) ([]Issue, error) {
-	var out []Issue
+// Changed 列出 since 之后有变化的 issue 和 PR，旧的在前，一次最多 300 个。more 表示后面还有。
+func (c *Client) Changed(ctx context.Context, repo string, since time.Time) (out []Issue, more bool, err error) {
 	for page := 1; page <= 3; page++ {
 		var list []Issue
 		if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=all&sort=updated&direction=asc&per_page=100&page=%d&since=%s", repo, page, url.QueryEscape(since.UTC().Format(time.RFC3339))), &list); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, list...)
 		if len(list) < 100 {
-			break
+			return out, false, nil
 		}
 	}
-	return out, nil
+	return out, true, nil
 }
 
 // SetState 关闭或重新打开一个 issue。reason 只在关闭时用，completed 或 not_planned。

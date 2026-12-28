@@ -70,7 +70,7 @@ func (f *Follow) search(ctx context.Context, raw json.RawMessage, s plugin.Scope
 	var b strings.Builder
 	b.WriteString("仓库 " + repo + "：\n")
 	for _, i := range list[:min(len(list), 10)] {
-		fmt.Fprintf(&b, "#%d %s（%s，%s）%s\n", i.Number, issue.Clip(i.Title, 120), state(i), i.Updated.Format("2006-01-02"), i.URL)
+		fmt.Fprintf(&b, "#%d %s（%s，%s）%s\n", i.Number, headline(i, 120), state(i), i.Updated.Format("2006-01-02"), i.URL)
 	}
 	return say(b.String())
 }
@@ -89,7 +89,7 @@ func (f *Follow) read(ctx context.Context, raw json.RawMessage, s plugin.Scope) 
 		return plugin.Result{}, errors.New(reason(err))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d %s（%s）%s\n\n%s", i.Number, i.Title, state(i), i.URL, plain(i.Body, 3000))
+	fmt.Fprintf(&b, "#%d %s（%s）%s\n\n%s", i.Number, headline(i, 256), state(i), i.URL, plain(i.Body, 3000))
 	if i.Comments > 0 {
 		list, err := f.Desk.GitHub.Comments(ctx, repo, in.Number, i.Created)
 		if err != nil {
