@@ -305,6 +305,26 @@ func (c *Client) Recent(ctx context.Context, repo string, n int) ([]Issue, error
 	return out, nil
 }
 
+// Newest 列出 after 以后新建的 issue 和 PR，新的在前，最多 1000 个。more 表示没有列完。
+func (c *Client) Newest(ctx context.Context, repo string, after time.Time) (out []Issue, more bool, err error) {
+	for page := 1; page <= 10; page++ {
+		var list []Issue
+		if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues?state=all&sort=created&direction=desc&per_page=100&page=%d", repo, page), &list); err != nil {
+			return nil, false, err
+		}
+		for _, v := range list {
+			if !v.Created.After(after) {
+				return out, false, nil
+			}
+			out = append(out, v)
+		}
+		if len(list) < 100 {
+			return out, false, nil
+		}
+	}
+	return out, true, nil
+}
+
 // Search 在标题里找 issue，text 里空格分开的词都要有。每个词加上引号，不能带进别的搜索条件。
 func (c *Client) Search(ctx context.Context, repo, text string) ([]Issue, error) {
 	terms := strings.Fields(strings.NewReplacer(`"`, " ", `\`, " ").Replace(text))
@@ -414,8 +434,15 @@ func (c *Client) Comment(ctx context.Context, repo string, number int, body stri
 // Comments 列出一个 issue 在 since 之后的评论。
 func (c *Client) Comments(ctx context.Context, repo string, number int, since time.Time) ([]Issue, error) {
 	var out []Issue
-	err := c.get(ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100&since=%s", repo, number, url.QueryEscape(since.UTC().Format(time.RFC3339))), &out)
-	return out, err
+	for page := 1; ; page++ {
+		var list []Issue
+		if err := c.get(ctx, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100&page=%d&since=%s", repo, number, page, url.QueryEscape(since.UTC().Format(time.RFC3339))), &list); err != nil {
+			return nil, err
+		}
+		if out = append(out, list...); len(list) < 100 {
+			return out, nil
+		}
+	}
 }
 
 // Upload 上传一张图片或一段视频，返回可以写进正文的网址。传上去就不能删除。
