@@ -495,6 +495,20 @@ func TestCommands(t *testing.T) {
 	f.expect(append(want, "unban telegram:50 0", "unmute telegram:50 0")...)
 }
 
+// 插件没见他说过话也能封禁，封禁以后没有消息可以回复，要能用用户名解除。
+func TestPardonSomeoneNeverSeen(t *testing.T) {
+	f := start(t, nil)
+	early := plugin.ChatPerson{ID: "telegram:55", Name: "早就在的人", Username: "early"}
+	f.room.Put(plugin.ChatMessage{ID: "before", Sender: early, Text: "装插件以前说的", SentAt: f.at.Add(-time.Hour).Unix()})
+	if got := f.order(owner, "ban", "", "before"); got != "已把 早就在的人 封禁。" {
+		t.Fatal(got)
+	}
+	if got := f.order(owner, "pardon", "@early", ""); !strings.Contains(got, "解除") {
+		t.Fatal(got)
+	}
+	f.expect("ban telegram:55 0", "unban telegram:55 0", "unmute telegram:55 0")
+}
+
 func TestFailureIsLogged(t *testing.T) {
 	f := start(t, nil)
 	f.room.Fail = func(method string) error {

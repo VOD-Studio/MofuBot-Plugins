@@ -51,6 +51,12 @@ func duration(word string) (time.Duration, bool) {
 	return time.Duration(n) * unit, err == nil && n > 0
 }
 
+// know 记下这个人。他可能在插件看着之前就说过话，封禁以后没有消息可以回复，只能靠用户名找到他。
+func (g *Guard) know(ctx context.Context, group Group, said plugin.ChatMessage) {
+	_, err := g.meet(ctx, group, said)
+	warn("没有记下这个人", err)
+}
+
 var errWho = errors.New("回复对方的一条消息再发这个命令，或者写上 @用户名。")
 
 // target 找出说的是谁：先看回复的消息，再看 @用户名 和编号。
@@ -105,6 +111,7 @@ func (g *Guard) order(action string) func(context.Context, string, plugin.Scope)
 		c := Case{Group: group, Room: s.Message.Room, RoomName: s.Message.RoomName, At: now.Unix(), Kind: KindManual, Action: action, Person: person, Last: s.Message.Sender.Name}
 		if said != nil {
 			c.MessageID, c.Text = said.ID, excerpt(*said)
+			g.know(ctx, group, *said)
 		}
 		seconds := int64(0)
 		if action == Mute {
@@ -233,6 +240,7 @@ func (g *Guard) report(ctx context.Context, _ string, s plugin.Scope) (plugin.Re
 	if often {
 		return plugin.Result{Text: "举报太多了，过一会儿再来。"}, nil
 	}
+	g.know(ctx, group, *said)
 	c := newCase(KindReport, group, *said, now)
 	c.State, c.By = Waiting, m.Sender.Name
 	id := caseID(now)
