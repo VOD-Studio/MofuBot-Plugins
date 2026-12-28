@@ -1,7 +1,7 @@
 {
   "id": "slacking",
   "name": "Time Off Countdown",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Countdown to the end of the workday, weekends and holidays, with adjusted workdays taken into account.",
   "locales": {
     "zh": {

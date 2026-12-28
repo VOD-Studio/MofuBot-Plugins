@@ -1,7 +1,7 @@
 {
   "id": "exchange",
   "name": "Exchange Rates",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Convert amounts at the latest Frankfurter reference rates, with the date of the rate.",
   "locales": {
     "zh": {

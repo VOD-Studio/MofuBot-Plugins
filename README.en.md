@@ -37,9 +37,16 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 
 | Plugin | Try it | What you get |
 | --- | --- | --- |
-| Daily Rhythm | Ask about today's plans in the morning, then check in that evening | A consistent day for the character, including sleep and occasional colds. No command needed |
+| [Daily Rhythm](plugins/rhythm) | Ask about today's plans in the morning, then check in that evening | A consistent day for the character, including sleep and occasional colds; integrates with behavior decisions and dynamic voice cues on MofuBot 0.2.27+. No command needed. |
+| [Anime Tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress, public Bilibili posts and optional scheduled push alerts in a single plugin. |
+| [Meme Wiki](plugins/meme) | Say "奇变偶不变" directly or `/meme 四川芬达` | Direct call-and-response replies, room-isolated custom catchphrases taught by site admins, natural overheard boosts on MofuBot 0.2.27+ and Chinese slang lookups. |
+| [Daily Check-in](plugins/checkin) | `/checkin`, `/rank`, `/stamps` | Daily check-in points, room leaderboard and monthly stamp calendar. Works offline. |
+| [Room Polls](plugins/poll) | `/poll`, `/vote`, `/endpoll` | Start multi-option polls, tally votes and announce results in chat rooms. Works offline. |
+| [Room Raffles](plugins/raffle) | `/raffle`, `/join`, `/pickwinner` | Run room giveaways with ticket numbers and random winner draws. Works offline. |
+| [Title Quiz](plugins/quiz) | `/quiz`, `/answer` | Guess-the-title quiz generated from public content on the connected site. |
+| [Quote Cards](plugins/cards) | `/card Title \| Body` | Render a short passage into a shareable card image. Works offline. |
+| [Site Discovery](plugins/discover) | `/latest`, `/random`, `/discover` | Browse recent updates, pick a random item or search public site content by topic. |
 | [Weather](plugins/weather) | `/weather Tokyo` | Current estimates, a three-day forecast and clothing suggestions. The free API is for non-commercial use only. |
-| [Anime Tracker](#anime-tracker) | `/bangumi wed`, `/watchlist`, `/bili 946974` | [Bangumi](https://bgm.tv/calendar) schedules, personal progress and public Bilibili posts in a single plugin. |
 | [Trending](plugins/trending) | `/trending hn` or `/trending wiki` | Up to five stories from [Hacker News](https://news.ycombinator.com/) or popular pages on [Chinese Wikipedia](https://zh.wikipedia.org/). |
 | [Feeds](plugins/rss) | `/rss` or `/rss Go 博客` | List approved RSS and Atom feeds or read the five latest entries. No push notifications. |
 | [Exchange Rates](plugins/exchange) | `/exchange 100 USD CNY` | [Frankfurter](https://frankfurter.dev/) reference rates with the effective date, excluding fees. |
@@ -47,18 +54,18 @@ As of **2.0.0**, official extensions only register English slash commands. Chine
 | [Time Off Countdown](plugins/slacking) | `/slacking` | A countdown to the end of the workday, weekends and holidays. Set a finish time or keep 18:00. Works offline. |
 | [Daily Line](plugins/hitokoto) | `/hitokoto` | A new line at midnight. Separate custom entries with `\|`. Works offline. |
 
-Check-ins, polls, raffles and the toolbox are [bundled with MofuBot](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件). Install them directly in the market without adding this list.
+The sample `toolbox` plugin remains [bundled with MofuBot](https://github.com/VOD-Studio/MofuBot/blob/main/docs/plugins.md#自带的插件). On MofuBot 0.2.31+, existing installations of `cards`, `checkin`, `discover`, `meme`, `poll`, `quiz` and `raffle` upgrade seamlessly from this official list while keeping all settings and data.
 
 ## Anime Tracker
 
 Update the existing [bangumi](plugins/bangumi) plugin. Personal records are local to the site and speaker. They do not change accounts on either platform. Replies in a room are public.
 
-**Admin schedule:** Anime Tracker 2.1.0 requires MofuBot 0.2.16 or later. Enable it and open **Anime schedule** in the sidebar (under **More** on mobile). **Check and load schedule** checks Bangumi, the Bilibili schedule and the configured posts source (Bilibili or RSSHub) using sample UID `946974` for posts. The page shows the last check time and lets you browse the week without any new upstream requests. It never reads personal watchlists, follows or unread posts.
+**Admin schedule and health checks:** Anime Tracker 2.2.0 requires MofuBot 0.2.16 or later. Enable it and open **Anime schedule** in the sidebar (under **More** on mobile); on MofuBot 0.2.30+ it also reports source health to plugin diagnostics. **Check and load schedule** checks Bangumi, the Bilibili schedule and the configured posts source (Bilibili or RSSHub) using sample UID `946974` for posts. The page shows the last check time and lets you browse the week without any new upstream requests. It never reads personal watchlists, follows or unread posts.
 
 - `/bangumi` defaults to today in Beijing. Use `today`, `tomorrow`, `yesterday`, `mon` through `sun` or `week`, optionally followed by a page number. `/bangumi week 2` shows page two. A scheduled broadcast does not guarantee availability.
 - `/bangumi_search Cowboy Bebop` finds anime IDs. Use `/follow_anime #400602` or an exact title to start tracking. `/watch_progress #400602 8` records eight episodes watched. `/watch_detail #400602` shows upcoming episodes in sequence.
 - `/watchlist` takes an optional filter (`watching`, `paused`, `finished`, `dropped`) and page. `/watch_calendar` defaults to the week; `/watch_calendar today` filters by day. Keep up to 100 shows. Use `/watch_pause`, `/watch_resume`, `/watch_finish`, `/watch_drop` (retain progress) or `/watch_remove` (delete), followed by the ID.
-- `/bili` shows usage. `/bili 946974` shows up to five recent posts. `/bili_follow 946974` starts tracking without replaying past posts. Use `/bili_list` or `/bili_unfollow 946974` to manage up to eight creators. `/bili_updates [UID]` checks for new posts and marks up to three displayed posts per creator as read. Repeat to read pending posts. There are no push notifications; older posts may leave the source feed between checks.
+- `/bili` shows usage. `/bili 946974` shows up to five recent posts. `/bili_follow 946974` starts tracking without replaying past posts; on MofuBot 0.2.28+ with the optional `schedule` and `notify` permissions granted, new posts are also pushed automatically. Use `/bili_list` or `/bili_unfollow 946974` to manage up to eight creators. `/bili_updates [UID]` checks for new posts manually and marks up to three displayed posts per creator as read.
 
 If Bangumi is unavailable, `/bangumi` reports why and connects directly to Bilibili's public anime schedule. This covers only Bilibili releases and cannot supply Bangumi IDs or match personal watchlists. For the full schedule and search, check access to `https://api.bgm.tv/calendar` from the MofuBot host or container. If needed, set `HTTPS_PROXY` for MofuBot and restart it.
 
@@ -66,7 +73,7 @@ Search terms and subject IDs go to Bangumi. Episode lookup also sends the number
 
 ## Configuration and data
 
-**Daily Rhythm** adds fictional background to a conversation. It never sends or blocks messages or changes how often the bot joins in. Choose a time zone (default `Asia/Shanghai`) and an early, standard or late schedule. Set colds to `auto` for occasional episodes, `off` to disable them, or a local start date such as `2026-12-01`. The character has a sore throat, rests the following day, feels better on day three and is back to normal on day four. It works locally per site and character, without reading chat history or adding an admin page.
+**Daily Rhythm** defaults to `Asia/Shanghai` and a standard schedule, with early and late options. Set colds to `auto` for occasional episodes, `off` to disable them, or a local start date such as `2026-12-01` (sore throat on day one, rest on day two, recovering on day three, back to normal on day four). On MofuBot 0.2.27+ it exposes lazy state snapshots that lower unsolicited group chat during sleep and feed energy and voice cues into dynamic speech while keeping DMs, mentions and admin actions responsive; older hosts automatically receive the conversation context fallback. It runs locally per site and persona ID without reading chat history or adding an admin page.
 
 - Weather sends the location name or ID to [Open-Meteo](https://open-meteo.com/en/terms), which uses [GeoNames](https://www.geonames.org/). Currency lookups send currency codes. Weather, exchange rates, Bangumi and trending lists respect the host’s `HTTPS_PROXY` and `NO_PROXY` settings. Bilibili schedules and posts sources use direct connections.
 - Dates use Beijing time except for local weather and Wikipedia statistics (UTC). Chinese Calendar and Time Off Countdown use [lunar-go](https://github.com/6tail/lunar-go) for 1901–2099. Adjusted workdays in mainland China cover 2002–2027.

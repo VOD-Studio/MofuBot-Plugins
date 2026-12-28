@@ -1,7 +1,7 @@
 {
   "id": "weather",
   "name": "Weather",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Current conditions, a three-day forecast and what to wear. The free Open-Meteo API is for non-commercial use only.",
   "locales": {
     "zh": {

@@ -1,7 +1,7 @@
 {
   "id": "rss",
   "name": "Feeds",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Latest articles from the RSS and Atom feeds you approve. Never posts on its own.",
   "locales": {
     "zh": {

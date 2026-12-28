@@ -1,7 +1,7 @@
 {
   "id": "trending",
   "name": "Trending",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Popular posts on Hacker News and popular articles on Chinese Wikipedia.",
   "locales": {
     "zh": {
