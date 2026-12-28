@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
 
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/look"
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
@@ -330,6 +333,28 @@ func TestPictures(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if asked != 1 {
 		t.Errorf("每天只读 1 张，读了 %d 张", asked)
+	}
+	// 重新启动也不会重新算，过了一天才行。
+	again := New()
+	again.host, again.models, again.now = f.g.host, true, f.g.now
+	set, group := Settings{Pictures: 1}, Group{f.room.SiteID, f.room.RoomID}
+	picture := func() look.Picture {
+		path := filepath.Join(t.TempDir(), "a.png")
+		if err := os.WriteFile(path, f.room.Files["text"], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := look.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}()
+	if got := again.read(t.Context(), set, group, picture); got != "" || asked != 1 {
+		t.Errorf("重新启动以后又读了：%q %d", got, asked)
+	}
+	f.at = f.at.Add(24 * time.Hour)
+	if got := again.read(t.Context(), set, group, picture); got == "" || asked != 2 {
+		t.Errorf("第二天应能再读：%q %d", got, asked)
 	}
 }
 

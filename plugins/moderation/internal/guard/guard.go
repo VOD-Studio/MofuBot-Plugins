@@ -42,15 +42,13 @@ type Guard struct {
 	reports  map[string][]time.Time
 	reported map[string]time.Time
 	silent   map[string]time.Time
-	reads    map[string]int
-	readDay  string
 	blind    time.Time
 }
 
 // New 创建群管理。
 func New() *Guard {
 	return &Guard{now: time.Now, ready: make(chan struct{}), looks: make(chan struct{}, 2), repeats: map[string][]time.Time{}, albums: map[string]time.Time{}, reports: map[string][]time.Time{},
-		reported: map[string]time.Time{}, silent: map[string]time.Time{}, reads: map[string]int{}}
+		reported: map[string]time.Time{}, silent: map[string]time.Time{}}
 }
 
 // Plugin 是交给 MofuBot 运行的插件。

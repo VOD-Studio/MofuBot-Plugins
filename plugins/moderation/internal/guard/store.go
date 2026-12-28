@@ -207,11 +207,18 @@ type Pending struct {
 	Keep      bool              `json:"keep,omitempty"`
 }
 
+// Reads 是一个群今天让模型读了几张图片。
+type Reads struct {
+	Day   string `json:"day"`
+	Count int    `json:"count"`
+}
+
 var (
 	settings = plugin.Collection[Settings]{Name: "settings", Scope: plugin.PerPlugin}
 	people   = plugin.Collection[Person]{Name: "people", Scope: plugin.PerPlugin}
 	cases    = plugin.Collection[Case]{Name: "cases", Scope: plugin.PerPlugin}
 	pending  = plugin.Collection[Pending]{Name: "pending", Scope: plugin.PerPlugin}
+	reads    = plugin.Collection[Reads]{Name: "reads", Scope: plugin.PerPlugin}
 )
 
 // newest 让新的记录排在前面：键按从小到大列出。
