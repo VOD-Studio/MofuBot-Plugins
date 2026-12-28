@@ -13,6 +13,10 @@ trap 'rm -rf "$work"' EXIT
 if [[ $mode == --publish ]]; then
     [[ $GITHUB_REPOSITORY == "$repo" && $GITHUB_REF == refs/heads/main && $GITHUB_REF_PROTECTED == true ]]
     [[ $GITHUB_SHA == "$(git rev-parse HEAD)" ]]
+    cmp releases.json <(bash scripts/release-plan.sh --versions)
+    if [[ -s dist/SHA256SUMS ]]; then
+        [[ $GITHUB_EVENT_NAME == push ]]
+    fi
 fi
 echo '[]' > "$work/releases.json"
 if [[ $mode != --preview ]]; then
@@ -66,7 +70,8 @@ reconcile() {
     date=$(jq -er '.published_at[:10]' <<< "$release")
 }
 
-for manifest in plugins/*/plugin.json; do
+offer() {
+    local manifest=$1 id version tag file notes date sum platform
     id=$(jq -er '.id | select(test("^[a-z][a-z0-9-]{1,30}$"))' "$manifest")
     version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' "$manifest")
     [[ $manifest == "plugins/$id/plugin.json" ]]
@@ -91,7 +96,7 @@ for manifest in plugins/*/plugin.json; do
                         .purl | contains("?goarch=" + $arch + "&goos=" + $os + "&"))' >/dev/null
         done
     elif [[ $mode == --preview ]]; then
-        continue
+        return
     fi
     if [[ $mode != --preview ]]; then reconcile; fi
     # 外层的 version、download 和 sha256 留给只认一个版本的旧版 MofuBot。
@@ -117,11 +122,25 @@ for manifest in plugins/*/plugin.json; do
         + (if .permissions then {permissions} else {} end)
         + (if .requires then {requires} else {} end)
         + (if .min_mofubot then {min_mofubot} else {} end)
-    ' "$manifest" >> "$work/offers.jsonl"
+    ' "$manifest" > "$work/$id.jsonl"
+}
+
+# 每个插件有独立的标签、草稿和摘要。限制并发，失败时等同批请求结束，不部署残缺目录。
+pids=()
+join() {
+    local pid failed=0
+    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+    pids=()
+    return "$failed"
+}
+for manifest in plugins/*/plugin.json; do
+    offer "$manifest" &
+    pids+=("$!")
+    if (( ${#pids[@]} == 3 )); then join; fi
 done
-if [[ $mode != --preview ]]; then test -s "$work/offers.jsonl"; fi
-touch "$work/offers.jsonl"
-jq -s '{plugins:.}' "$work/offers.jsonl" > dist/pages/index.json
+if (( ${#pids[@]} )); then join; fi
+if [[ $mode == --preview ]]; then touch "$work/empty.jsonl"; fi
+jq -s '{plugins:sort_by(.id)}' "$work"/*.jsonl > dist/pages/index.json
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     printf '### %s\n\n' "$mode" >> "$GITHUB_STEP_SUMMARY"
     jq -r '.plugins[] | "- \(.name) `\(.version)` · `\(.sha256)`"' dist/pages/index.json >> "$GITHUB_STEP_SUMMARY"
