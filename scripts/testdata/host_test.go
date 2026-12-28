@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +65,11 @@ func TestOfficialArchives(t *testing.T) {
 					page, err := h.app.Plugins.OpenScreen(t.Context(), m.ID, screen.ID, viewer, request)
 					if err != nil || page.View == nil || len(page.View.Children) == 0 {
 						t.Fatalf("%s %s %s 打开失败：%v", m.ID, lang, paths[i], err)
+					}
+					// 后台对列表和时间线直接调用 items.map 或 items.length。宿主校验允许 nil，但浏览器无法显示。
+					raw, err := json.Marshal(page.View)
+					if err != nil || bytes.Contains(raw, []byte(`"items":null`)) || bytes.Contains(raw, []byte(`"type":"failed"`)) {
+						t.Fatalf("%s %s %s 返回了无法显示的界面：%v %s", m.ID, lang, paths[i], err, raw)
 					}
 					request.Instance = page.Instance
 					if i == 0 {
