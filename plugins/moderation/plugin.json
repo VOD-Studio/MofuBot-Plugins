@@ -1,7 +1,7 @@
 {
 	"id": "moderation",
 	"name": "Group Moderation",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"description": "Review Telegram reports and appeals, check newcomers and set rules per group. Automatic rules start in trial mode.",
 	"locales": {
 		"zh": {
@@ -85,8 +85,8 @@
 			"id": "room",
 			"at": "app",
 			"audience": "room",
-			"title": "Group moderation",
-			"locales": { "zh": "群管理", "ja": "グループ管理" },
+			"title": "Group moderation (group panel)",
+			"locales": { "zh": "群管理（群内面板）", "ja": "グループ管理（グループ内）" },
 			"icon": "eye"
 		}
 	]
