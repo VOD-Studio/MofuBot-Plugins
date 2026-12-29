@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/6tail/lunar-go v1.4.8
-	github.com/VOD-Studio/mofubot v0.2.35-0.20261228140004-47f402521db7
+	github.com/VOD-Studio/mofubot v0.2.36
 	github.com/makiuchi-d/gozxing v0.1.1
 	golang.org/x/image v0.49.0
 	golang.org/x/text v0.45.0
