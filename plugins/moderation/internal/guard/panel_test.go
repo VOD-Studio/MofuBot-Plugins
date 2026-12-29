@@ -10,6 +10,9 @@ import (
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/telegram"
 )
 
 func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
@@ -20,8 +23,10 @@ func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
 		}
 		return room.Host(ctx, method, raw)
 	})
-	local := Case{Group: Group{f.room.SiteID, f.room.RoomID}, Room: f.room.RoomRef, At: f.at.Unix(), Person: stranger, Kind: KindReport, State: Done, Action: Ban,
-		Text: "private original text", By: "secret reporter name", Reporters: []string{"secret reporter id"}, History: []string{"secret audit record"}, Appeal: "private appeal grounds", AppealState: appealPending}
+	local := record.Case{
+		Group: telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}, Room: f.room.RoomRef, At: f.at.Unix(), Person: stranger, Kind: record.KindReport, State: record.Done, Action: record.Ban,
+		Text: "private original text", By: "secret reporter name", Reporters: []string{"secret reporter id"}, History: []string{"secret audit record"}, Appeal: "private appeal grounds", AppealState: record.AppealPending,
+	}
 	putReviewCase(t, f, "local", local)
 	foreign := local
 	foreign.GroupID, foreign.Room.RoomID, foreign.Text = "platform:pf_test:-2002", "platform:pf_test:-2002", "other group evidence"
@@ -47,7 +52,7 @@ func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
 	}
 	for _, lang := range []string{"zh", "en", "ja"} {
 		raw := open("room", lang, "/appeals", viewer)
-		if !strings.Contains(raw, "private original text") || !strings.Contains(raw, "private appeal grounds") || !strings.Contains(raw, acceptAppeal) || !strings.Contains(raw, `"confirm"`) || strings.Contains(raw, "secret ") || strings.Contains(raw, "other group evidence") || strings.Contains(raw, "other site evidence") || strings.Contains(raw, "other bot evidence") {
+		if !strings.Contains(raw, "private original text") || !strings.Contains(raw, "private appeal grounds") || !strings.Contains(raw, record.AcceptAppeal) || !strings.Contains(raw, `"confirm"`) || strings.Contains(raw, "secret ") || strings.Contains(raw, "other group evidence") || strings.Contains(raw, "other site evidence") || strings.Contains(raw, "other bot evidence") {
 			t.Fatalf("%s scoped appeal details: %s", lang, raw)
 		}
 	}
@@ -60,7 +65,7 @@ func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
 	} {
 		copied := viewer
 		edit(&copied)
-		if raw := open("room", "en", "/appeals", copied); strings.Contains(raw, "evidence") || strings.Contains(raw, "private ") || strings.Contains(raw, acceptAppeal) {
+		if raw := open("room", "en", "/appeals", copied); strings.Contains(raw, "evidence") || strings.Contains(raw, "private ") || strings.Contains(raw, record.AcceptAppeal) {
 			t.Fatalf("privileged details to mismatched viewer: %s", raw)
 		}
 	}
@@ -69,22 +74,22 @@ func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
 	}
 	act := func(id string) string {
 		t.Helper()
-		r, err := f.Act(t.Context(), plugin.UIRequest{UI: "room", Viewer: viewer, Lang: "en", Action: "decide", Args: map[string]any{"id": id, "group": foreign.key(), "action": rejectAppeal}})
+		r, err := f.Act(t.Context(), plugin.UIRequest{UI: "room", Viewer: viewer, Lang: "en", Action: "decide", Args: map[string]any{"id": id, "group": foreign.Key(), "action": record.RejectAppeal}})
 		if err != nil || r.Toast == nil {
 			t.Fatalf("missing action response: %+v %v", r, err)
 		}
 		return r.Toast.Text
 	}
 	for _, id := range []string{"different-room", "different-bot", "different-site"} {
-		if got := act(id); got == "Appeal denied" || getReviewCase(t, f, id).AppealState != appealPending {
+		if got := act(id); got == "Appeal denied" || getReviewCase(t, f, id).AppealState != record.AppealPending {
 			t.Fatalf("wrote outside the room: %s %q", id, got)
 		}
 	}
 	demoted.Store(true)
-	if raw := open("room", "en", "/appeals", viewer); strings.Contains(raw, "private ") || strings.Contains(raw, acceptAppeal) {
+	if raw := open("room", "en", "/appeals", viewer); strings.Contains(raw, "private ") || strings.Contains(raw, record.AcceptAppeal) {
 		t.Fatalf("stale viewer read privileged details: %s", raw)
 	}
-	if got := act("local"); got == "Appeal denied" || getReviewCase(t, f, "local").AppealState != appealPending {
+	if got := act("local"); got == "Appeal denied" || getReviewCase(t, f, "local").AppealState != record.AppealPending {
 		t.Fatalf("stale viewer performed an action: %q", got)
 	}
 	demoted.Store(false)
@@ -96,7 +101,7 @@ func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
 	}
 	f.expect()
 	pending := local
-	pending.State, pending.Action, pending.Kind, pending.AppealState = Waiting, Hold, KindAd, ""
+	pending.State, pending.Action, pending.Kind, pending.AppealState = record.Waiting, record.Hold, record.KindAd, ""
 	putReviewCase(t, f, "waiting", pending)
 	var view ui.View
 	if err := json.Unmarshal([]byte(open("room", "en", "/", viewer)), &view); err != nil {
@@ -116,8 +121,8 @@ func TestModerationRoomAppChecksBoundRoomAndLiveManager(t *testing.T) {
 			}
 		}
 	}
-	for _, action := range []string{Ban, Mute, Hold, Kick} {
-		if confirm := choices[action]; confirm == nil || !strings.Contains(confirm.Title, plain(stranger)) {
+	for _, action := range []string{record.Ban, record.Mute, record.Hold, record.Kick} {
+		if confirm := choices[action]; confirm == nil || !strings.Contains(confirm.Title, stranger.Name+" @"+stranger.Username) {
 			t.Fatalf("%s did not require confirmation naming the real target: %+v", action, confirm)
 		}
 	}
@@ -148,7 +153,7 @@ func TestPrivateModerationPanelRechecksCallerAndNeverPostsCaseInGroup(t *testing
 		}
 		return room.Host(ctx, method, raw)
 	})
-	putReviewCase(t, f, "admin-case", Case{Group: Group{f.room.SiteID, f.room.RoomID}, Room: f.room.RoomRef, At: f.at.Unix(), Kind: KindReport, State: Waiting, Text: "never show case evidence here"})
+	putReviewCase(t, f, "admin-case", record.Case{Group: telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}, Room: f.room.RoomRef, At: f.at.Unix(), Kind: record.KindReport, State: record.Waiting, Text: "never show case evidence here"})
 	command := func() string {
 		t.Helper()
 		msg := plugin.ChatMessage{Room: f.room.RoomRef, RoomName: f.room.Name, GroupID: f.room.RoomID, Sender: owner}
@@ -169,19 +174,19 @@ func TestPrivateModerationPanelRechecksCallerAndNeverPostsCaseInGroup(t *testing
 	press := plugin.PressParams{Room: dm, Person: owner, MessageID: post.MessageID, Data: post.Buttons[0][1].Data}
 	bad := press
 	bad.Person = helper
-	if _, err := f.g.panelPress(t.Context(), bad); err != nil || f.room.Posts()[0].Text != post.Text {
+	if _, err := f.g.press(t.Context(), bad); err != nil || f.room.Posts()[0].Text != post.Text {
 		t.Fatalf("a second admin used the first admin's callback: %v", err)
 	}
 	bad = press
 	bad.MessageID = "wrong-message"
-	if _, err := f.g.panelPress(t.Context(), bad); err != nil || f.room.Posts()[0].Text != post.Text {
+	if _, err := f.g.press(t.Context(), bad); err != nil || f.room.Posts()[0].Text != post.Text {
 		t.Fatalf("callback worked outside the issued message: %v", err)
 	}
-	if _, err := f.g.panelPress(t.Context(), press); err != nil || !strings.Contains(f.room.Posts()[0].Text, "admin-case") || strings.Contains(f.room.Posts()[0].Text, "case evidence") {
+	if _, err := f.g.press(t.Context(), press); err != nil || !strings.Contains(f.room.Posts()[0].Text, "admin-case") || strings.Contains(f.room.Posts()[0].Text, "case evidence") {
 		t.Fatalf("private queue should list the case but not its contents: %v %+v", err, f.room.Posts())
 	}
 	demoted.Store(true)
-	if r, err := f.g.panelPress(t.Context(), press); err != nil || !r.Alert || strings.Contains(f.room.Posts()[0].Text, "admin-case") {
+	if r, err := f.g.press(t.Context(), press); err != nil || !r.Alert || strings.Contains(f.room.Posts()[0].Text, "admin-case") {
 		t.Fatalf("demoted admin retained use of stale panel: %+v %v", r, err)
 	}
 	demoted.Store(false)

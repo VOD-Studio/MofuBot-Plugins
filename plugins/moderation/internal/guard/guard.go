@@ -11,8 +11,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/rules"
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/board"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/policy"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/review"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/rules"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/storage"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/summary"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/telegram"
 )
 
 const (
@@ -20,7 +28,6 @@ const (
 	keepCases = 2000
 	// keepPeople 天没见过的人忘掉，下次当作新人。
 	keepPeople = 180
-	maxText    = 300
 	// repeatFor 里同样的话出现几次算刷屏。
 	repeatFor = 10 * time.Minute
 )
@@ -42,44 +49,47 @@ type Guard struct {
 	pauseVersion uint64
 	changes      map[string]uint64
 	checks       [64]sync.Mutex
-	// deciding 让同一条记录不会被两个管理员同时处理。
-	deciding      sync.Mutex
-	confirmations map[string]confirmation
-	panels        map[string]panelSession
-	repeats       map[string][]time.Time
-	albums        map[string]time.Time
-	reports       map[string][]time.Time
-	reporting     map[string]struct{}
-	silent        map[string]time.Time
-	blind         time.Time
+	review       review.Desk
+	repeats      map[string][]time.Time
+	albums       map[string]time.Time
+	blind        time.Time
 }
 
 // New 创建群管理。
 func New() *Guard {
 	return &Guard{
-		now: time.Now, ready: make(chan struct{}), looks: make(chan struct{}, 2), changes: map[string]uint64{}, repeats: map[string][]time.Time{}, albums: map[string]time.Time{}, reports: map[string][]time.Time{},
-		reporting: map[string]struct{}{}, silent: map[string]time.Time{},
+		now: time.Now, ready: make(chan struct{}), looks: make(chan struct{}, 2),
+		changes: map[string]uint64{}, repeats: map[string][]time.Time{},
+		albums: map[string]time.Time{},
 	}
 }
 
 // Plugin 是交给 MofuBot 运行的插件。
 func (g *Guard) Plugin() *plugin.Plugin {
+	var screens board.Board
 	return &plugin.Plugin{
 		Init: func(_ context.Context, h *plugin.Host, p plugin.InitializeParams) error {
 			g.host, g.models = h, slices.Contains(p.Granted, plugin.PermissionModels)
+			g.review.Init(h, g.now, g.withMember, g.policy.RLocker(), warn)
+			screens = board.New(h, g.now, g.review.Decide, g.changePolicy)
 			close(g.ready)
 			return nil
 		},
 		Message:  g.message,
 		Member:   g.member,
 		Press:    g.press,
-		Commands: g.commands(),
+		Commands: g.review.Commands(),
 		Health:   g.health,
-		UI: []plugin.UIHandler{
-			{ID: "desk", Open: g.open, Act: g.act},
-			{ID: "room", Open: g.roomOpen, Act: g.roomAct},
-		},
+		UI:       screens.Handlers(),
 	}
+}
+
+func (g *Guard) press(ctx context.Context, p plugin.PressParams) (plugin.PressResult, error) {
+	kind, rest, _ := strings.Cut(p.Data, ":")
+	if kind == "j" {
+		return g.pass(ctx, p, rest)
+	}
+	return g.review.Press(ctx, p, kind, rest)
 }
 
 // Watch 处理到时间没有点按钮的新人，并清理旧记录，直到 ctx 结束。
@@ -102,11 +112,11 @@ func (g *Guard) Watch(ctx context.Context) {
 		now := g.now()
 		if now.Sub(expired) >= time.Minute {
 			expired = now
-			g.expireCases(ctx, now)
+			g.review.Expire(ctx, now)
 		}
 		if now.Sub(tidied) >= time.Hour {
 			tidied = now
-			g.daily(ctx)
+			summary.SendDaily(ctx, g.host, g.now(), warn)
 			g.tidy(ctx)
 		}
 	}
@@ -120,17 +130,17 @@ func warn(what string, err error) {
 
 func (g *Guard) message(ctx context.Context, p plugin.MessageParams) (plugin.MessageResult, error) {
 	m := p.Message
-	if m.Direct || m.GroupID == "" || m.Sender.ID == "" || m.Sender.Self || m.Sender.Automated || m.Sender.Manage || isReport(m) {
+	if m.Direct || m.GroupID == "" || m.Sender.ID == "" || m.Sender.Self || m.Sender.Automated || m.Sender.Manage || telegram.IsReport(m) {
 		return plugin.MessageResult{}, nil
 	}
-	if ok, err := g.moderationRoom(ctx, m.Room, m.GroupID); err != nil || !ok {
+	if ok, err := telegram.ModerationRoom(ctx, g.host, m.Room, m.GroupID); err != nil || !ok {
 		return plugin.MessageResult{}, err
 	}
-	group := Group{m.Room.SiteID, m.GroupID}
+	group := telegram.Group{SiteID: m.Room.SiteID, GroupID: m.GroupID}
 	g.policy.RLock()
 	defer g.policy.RUnlock()
-	set, own, err := g.Settings(ctx, group)
-	if err != nil || !set.automatic() {
+	set, own, err := policy.Read(ctx, g.host, group)
+	if err != nil || !set.Automatic() {
 		return plugin.MessageResult{}, err
 	}
 	now := g.now()
@@ -138,7 +148,7 @@ func (g *Guard) message(ctx context.Context, p plugin.MessageParams) (plugin.Mes
 	if err != nil {
 		return plugin.MessageResult{}, err
 	}
-	if who.Trusted || who.old(set, now) {
+	if who.Trusted || who.Old(set, now) {
 		return plugin.MessageResult{}, nil
 	}
 	version := g.policyVersion(group, own)
@@ -148,9 +158,9 @@ func (g *Guard) message(ctx context.Context, p plugin.MessageParams) (plugin.Mes
 		return plugin.MessageResult{Handled: err == nil}, err
 	}
 	in := input(m)
-	in.New = who.fresh(set, now)
+	in.New = who.Fresh(set, now)
 	in.Repeats = g.repeated(group, m, now)
-	v := rules.Check(set.rules(), in)
+	v := rules.Check(set.Rules(), in)
 	if v.Ad {
 		return plugin.MessageResult{Handled: g.punish(ctx, set, group, m, v, version)}, nil
 	}
@@ -187,9 +197,9 @@ func input(m plugin.ChatMessage) rules.Message {
 }
 
 // meet 找到这个人的情况。第一次见到时翻一翻聊天记录，免得把早就在的人当作新人。
-func (g *Guard) meet(ctx context.Context, group Group, m plugin.ChatMessage) (Person, error) {
-	key := group.person(m.Sender.ID)
-	who, found, err := people.Get(ctx, g.host, key)
+func (g *Guard) meet(ctx context.Context, group telegram.Group, m plugin.ChatMessage) (policy.Person, error) {
+	key := group.PersonKey(m.Sender.ID)
+	who, found, err := policy.People.Get(ctx, g.host, key)
 	if err != nil {
 		return who, err
 	}
@@ -203,7 +213,7 @@ func (g *Guard) meet(ctx context.Context, group Group, m plugin.ChatMessage) (Pe
 			first, count = list[0].SentAt, len(list)
 		}
 	}
-	err = people.Update(ctx, g.host, key, func(p *Person) error {
+	err = policy.People.Update(ctx, g.host, key, func(p *policy.Person) error {
 		if p.First == 0 {
 			p.First, p.Count = first, count
 		}
@@ -215,25 +225,25 @@ func (g *Guard) meet(ctx context.Context, group Group, m plugin.ChatMessage) (Pe
 }
 
 // fine 记下说过一句没有问题的话。
-func (g *Guard) fine(ctx context.Context, set Settings, group Group, m plugin.ChatMessage, now time.Time) error {
+func (g *Guard) fine(ctx context.Context, set policy.Settings, group telegram.Group, m plugin.ChatMessage, now time.Time) error {
 	if m.Edited {
 		return nil
 	}
-	return people.Update(ctx, g.host, group.person(m.Sender.ID), func(p *Person) error {
+	return policy.People.Update(ctx, g.host, group.PersonKey(m.Sender.ID), func(p *policy.Person) error {
 		p.Seen = now.Unix()
 		p.Count = min(p.Count+1, max(set.OldMessages, 3))
 		return nil
 	})
 }
 
-func (g *Guard) repeated(group Group, m plugin.ChatMessage, now time.Time) int {
+func (g *Guard) repeated(group telegram.Group, m plugin.ChatMessage, now time.Time) int {
 	text := strings.Join(strings.Fields(rules.Fold(m.Text)), "")
 	if text == "" || m.Edited {
 		return 0
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.count(g.repeats, group.person(text), repeatFor, now)
+	return g.count(g.repeats, group.PersonKey(text), repeatFor, now)
 }
 
 // count 记一次，返回这段时间里一共几次。
@@ -246,10 +256,10 @@ func (g *Guard) count(in map[string][]time.Time, key string, within time.Duratio
 	return len(in[key])
 }
 
-func (g *Guard) policyVersion(group Group, own bool) uint64 {
-	v := g.changes[group.key()]
+func (g *Guard) policyVersion(group telegram.Group, own bool) uint64 {
+	v := g.changes[group.Key()]
 	if !own {
-		v = max(v, g.changes[everywhere])
+		v = max(v, g.changes[policy.SharedKey])
 	}
 	return max(v, g.pauseVersion)
 }
@@ -271,43 +281,16 @@ func (g *Guard) gone(key string, now time.Time) bool {
 	return ok && now.Sub(at) < repeatFor
 }
 
-func newCase(kind string, group Group, m plugin.ChatMessage, at time.Time) Case {
-	return Case{Group: group, Room: m.Room, RoomName: m.RoomName, At: at.Unix(), Kind: kind, Person: m.Sender, MessageID: m.ID, Text: excerpt(m)}
-}
-
-// excerpt 是写进记录里的内容，附件只写有什么。
-func excerpt(m plugin.ChatMessage) string {
-	parts := []string{strings.TrimSpace(m.Text), strings.TrimSpace(m.Quote)}
-	for _, a := range m.Attachments {
-		label := map[string]string{
-			plugin.AttachImage: "图片", plugin.AttachVideo: "视频", plugin.AttachAnimation: "动图", plugin.AttachFile: "文件", plugin.AttachContact: "联系人", plugin.AttachPoll: "投票",
-			plugin.AttachStory: "动态", plugin.AttachVoice: "语音", plugin.AttachAudio: "音频", plugin.AttachSticker: "贴纸",
-		}[a.Kind]
-		parts = append(parts, strings.TrimSpace("［"+label+"］"+a.Name))
-	}
-	parts = slices.DeleteFunc(parts, func(s string) bool { return s == "" })
-	return clip(strings.Join(parts, "\n"), maxText)
-}
-
-func clip(s string, most int) string {
-	if r := []rune(s); len(r) > most {
-		return string(r[:most]) + "…"
-	}
-	return s
-}
-
-func (g *Guard) suspect(ctx context.Context, group Group, m plugin.ChatMessage, v rules.Verdict) error {
+func (g *Guard) suspect(ctx context.Context, group telegram.Group, m plugin.ChatMessage, v rules.Verdict) error {
 	now := g.now()
-	c := newCase(KindSuspect, group, m, now)
-	c.State, c.Hits = Waiting, v.Hits
-	c.record(now, "自动规则", "可疑消息，交由管理员判断")
-	return cases.Put(ctx, g.host, caseID(now), c)
+	c := record.New(record.KindSuspect, group, m, now)
+	c.State, c.Hits = record.Waiting, v.Hits
+	c.Audit(now, "自动规则", "可疑消息，交由管理员判断")
+	return record.Cases.Put(ctx, g.host, record.ID(now), c)
 }
-
-func channel(person string) bool { return strings.Contains(person, ":-") }
 
 // remove 删掉这条消息和同一个相册的其他几张。
-func (g *Guard) remove(ctx context.Context, c *Case, m plugin.ChatMessage, version uint64) bool {
+func (g *Guard) remove(ctx context.Context, c *record.Case, m plugin.ChatMessage, version uint64) bool {
 	ids := []string{m.ID}
 	if m.Album != "" {
 		if list, err := g.host.ChatMessages(ctx, plugin.ChatMessagesParams{Room: m.Room, Album: m.Album, Sender: m.Sender.ID}); err == nil {
@@ -320,7 +303,7 @@ func (g *Guard) remove(ctx context.Context, c *Case, m plugin.ChatMessage, versi
 	}
 	err := g.host.ChatModerate(ctx, plugin.ChatModerateParams{Room: m.Room, Action: plugin.ModerateDelete, MessageIDs: ids})
 	if err != nil {
-		c.State, c.Note = Failed, err.Error()
+		c.State, c.Note = record.Failed, err.Error()
 		return false
 	}
 	if m.Album != "" {
@@ -334,27 +317,14 @@ func (g *Guard) remove(ctx context.Context, c *Case, m plugin.ChatMessage, versi
 	return true
 }
 
-func (g *Guard) unsay(ctx context.Context, p Pending) {
-	if p.MessageID != "" {
-		warn("没有删掉进群提示", g.host.ChatDelete(ctx, plugin.ChatDeleteParams{Room: p.Room, MessageIDs: []string{p.MessageID}}))
-	}
-}
-
 // tidy 去掉太久以前的记录和很久没见过的人。
 func (g *Guard) tidy(ctx context.Context) {
 	now := g.now()
-	g.mu.Lock()
-	for key, at := range g.reports {
-		if len(at) == 0 || now.Sub(at[len(at)-1]) >= 10*time.Minute {
-			delete(g.reports, key)
-		}
-	}
-	g.mu.Unlock()
 	var old []string
 	n := 0
-	err := each(ctx, g, cases, "", func(e plugin.Entry[Case]) bool {
+	err := storage.Each(ctx, g.host, record.Cases, "", func(e plugin.Entry[record.Case]) bool {
 		c := e.Value
-		if c.State == Done && c.Until > 0 || c.AppealState == "pending" {
+		if c.State == record.Done && c.Until > 0 || c.AppealState == record.AppealPending {
 			return true
 		}
 		if n++; n > keepCases || now.Unix()-c.At > keepDays*86400 {
@@ -364,10 +334,10 @@ func (g *Guard) tidy(ctx context.Context) {
 	})
 	warn("没有清理旧记录", err)
 	for _, key := range old {
-		warn("没有清理旧记录", cases.Delete(ctx, g.host, key))
+		warn("没有清理旧记录", record.Cases.Delete(ctx, g.host, key))
 	}
 	old = nil
-	err = each(ctx, g, people, "", func(e plugin.Entry[Person]) bool {
+	err = storage.Each(ctx, g.host, policy.People, "", func(e plugin.Entry[policy.Person]) bool {
 		if !e.Value.Trusted && now.Unix()-max(e.Value.Seen, e.Value.Joined) > keepPeople*86400 {
 			old = append(old, e.Key)
 		}
@@ -375,21 +345,21 @@ func (g *Guard) tidy(ctx context.Context) {
 	})
 	warn("没有清理很久没见的人", err)
 	for _, key := range old {
-		warn("没有清理很久没见的人", people.Delete(ctx, g.host, key))
+		warn("没有清理很久没见的人", policy.People.Delete(ctx, g.host, key))
 	}
 }
 
 // health 看看机器人在要动手的群里有没有权限，没有时后台会提醒。
 func (g *Guard) health(ctx context.Context) []plugin.Health {
-	groups, err := g.Groups(ctx)
+	groups, err := telegram.Groups(ctx, g.host)
 	if err != nil {
 		return nil
 	}
 	var missing []string
 	watching := false
 	for _, room := range groups {
-		set, _, err := g.Settings(ctx, Group{room.SiteID, room.GroupID})
-		if err != nil || !set.automatic() || !set.Enforce || !room.Online || len(missing) >= 5 {
+		set, _, err := policy.Read(ctx, g.host, telegram.Group{SiteID: room.SiteID, GroupID: room.GroupID})
+		if err != nil || !set.Automatic() || !set.Enforce || !room.Online || len(missing) >= 5 {
 			continue
 		}
 		watching = true
@@ -409,25 +379,4 @@ func (g *Guard) health(ctx context.Context) []plugin.Health {
 		out.Note = fmt.Sprintf("机器人在这些群里不能删消息或封禁用户，把它设为管理员并打开这两项：%s", strings.Join(missing, "、"))
 	}
 	return []plugin.Health{out}
-}
-
-// Groups 列出能管的群，分话题的只算一个。
-func (g *Guard) Groups(ctx context.Context) ([]plugin.ChatRoom, error) {
-	list, err := g.host.ChatRooms(ctx, plugin.ChatRoomsParams{})
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	return slices.DeleteFunc(list, func(r plugin.ChatRoom) bool {
-		key := Group{r.SiteID, r.GroupID}.key()
-		if !supportsModeration(r) || seen[key] {
-			return true
-		}
-		seen[key] = true
-		return false
-	}), nil
-}
-
-func supportsModeration(r plugin.ChatRoom) bool {
-	return !r.Direct && r.Moderation && r.Platform == "Telegram"
 }

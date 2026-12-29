@@ -1,4 +1,4 @@
-package guard
+package review
 
 import (
 	"cmp"
@@ -10,33 +10,28 @@ import (
 	"time"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/present"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/telegram"
 )
 
-const (
-	confirmFor = 2 * time.Minute
-	longMute   = int64(24 * time.Hour / time.Second)
-	maxSeconds = 365 * longMute // 与 Telegram 宿主的时长上限一致，不能被平台悄悄截短。
-	appealTip  = "如有异议，请私聊机器人输入 /appeal。"
-)
+const confirmFor = 2 * time.Minute
 
 var errConfirmationExpired = errors.New("确认已失效，请重新发起。")
-
-func highRisk(action string, seconds int64) bool {
-	return action == Ban || action == Kick || action == Hold || action == Mute && (seconds == 0 || seconds >= longMute)
-}
 
 type confirmation struct {
 	actor, action, id string
 	source            string
 	seconds           int64
 	until             time.Time
-	card              Card
-	caseBefore        Case
+	card              record.Card
+	caseBefore        record.Case
 	manual            manualOrder
 }
 
 // askConfirm 的调用方持有 deciding；房间与消息编号来自真实发送回执。
-func (g *Guard) askConfirm(ctx context.Context, c confirmation) error {
+func (g *Desk) askConfirm(ctx context.Context, c confirmation) error {
 	now := g.now()
 	for token, p := range g.confirmations {
 		if !now.Before(p.until) {
@@ -46,25 +41,27 @@ func (g *Guard) askConfirm(ctx context.Context, c confirmation) error {
 	if len(g.confirmations) >= 512 {
 		return fmt.Errorf("待确认的操作太多，请稍后重试")
 	}
-	if channel(c.actor) {
+	if telegram.IsChannel(c.actor) {
 		return fmt.Errorf("请关闭匿名发言，再用自己的 Telegram 身份发起操作")
 	}
 	token := rand.Text()
 	target := c.caseBefore.Person
-	op := labels[c.action]
+	op := present.Label(c.action)
 	switch {
 	case c.seconds > 0:
-		op += " " + spoken(time.Duration(c.seconds)*time.Second)
-	case c.action == Ban || c.action == Hold || c.action == Mute:
+		op += " " + present.Duration(time.Duration(c.seconds)*time.Second)
+	case c.action == record.Ban || c.action == record.Hold || c.action == record.Mute:
 		op += "（无到期时间）"
 	}
 	text := fmt.Sprintf("仅发起操作的管理员可以确认。\n群：%s\n对象：%s · %s\n操作：%s\n2 分钟内有效，取消或不确认都不会执行。",
-		plugin.EscapeChat(c.caseBefore.RoomName), name(target), plugin.EscapeChat(target.ID), op)
-	if c.action == Ban && !channel(target.ID) {
+		plugin.EscapeChat(c.caseBefore.RoomName), present.ChatName(target), plugin.EscapeChat(target.ID), op)
+	if c.action == record.Ban && !telegram.IsChannel(target.ID) {
 		text += "\n封禁也可能删除对方在超级群里的历史消息，解封不能恢复消息。"
 	}
-	in := plugin.ChatSendParams{Room: c.caseBefore.Room, Person: c.actor, Text: text, ChatStyle: quiet,
-		Buttons: [][]plugin.ChatButton{{{Text: "确认执行", Data: "q:y:" + token}, {Text: "取消", Data: "q:n:" + token}}}}
+	in := plugin.ChatSendParams{
+		Room: c.caseBefore.Room, Person: c.actor, Text: text, ChatStyle: quiet,
+		Buttons: [][]plugin.ChatButton{{{Text: "确认执行", Data: "q:y:" + token}, {Text: "取消", Data: "q:n:" + token}}},
+	}
 	sent, err := g.host.ChatSend(ctx, in)
 	if err != nil {
 		// 群内没有原消息、举报信息或理由，只列出需明确确认的操作和目标。
@@ -77,7 +74,7 @@ func (g *Guard) askConfirm(ctx context.Context, c confirmation) error {
 	if sent.Room.SiteID != c.caseBefore.SiteID || sent.Room.RoomID == "" || sent.MessageID == "" {
 		return fmt.Errorf("无法确认按钮发到了哪里")
 	}
-	c.card = Card{Room: sent.Room, MessageID: sent.MessageID}
+	c.card = record.Card{Room: sent.Room, MessageID: sent.MessageID}
 	c.until = g.now().Add(confirmFor)
 	if g.confirmations == nil {
 		g.confirmations = make(map[string]confirmation)
@@ -91,7 +88,7 @@ func (g *Guard) askConfirm(ctx context.Context, c confirmation) error {
 	return nil
 }
 
-func (g *Guard) confirmPress(ctx context.Context, p plugin.PressParams, data string) (plugin.PressResult, error) {
+func (g *Desk) confirmPress(ctx context.Context, p plugin.PressParams, data string) (plugin.PressResult, error) {
 	choice, token, ok := strings.Cut(data, ":")
 	gone := plugin.PressResult{Toast: errConfirmationExpired.Error(), Alert: true}
 	if !ok || choice != "y" && choice != "n" {
@@ -113,7 +110,7 @@ func (g *Guard) confirmPress(ctx context.Context, p plugin.PressParams, data str
 		g.deciding.Unlock()
 		return plugin.PressResult{Toast: "已取消，没有执行。"}, nil
 	}
-	roomOK, err := g.moderationRoom(ctx, c.caseBefore.Room, c.caseBefore.GroupID)
+	roomOK, err := telegram.ModerationRoom(ctx, g.host, c.caseBefore.Room, c.caseBefore.GroupID)
 	if err != nil || !roomOK {
 		g.deciding.Unlock()
 		return gone, nil
@@ -126,9 +123,9 @@ func (g *Guard) confirmPress(ctx context.Context, p plugin.PressParams, data str
 			g.tellPenalty(ctx, *applied)
 		}
 		if err != nil {
-			return plugin.PressResult{Toast: clip(err.Error(), 180), Alert: true}, nil
+			return plugin.PressResult{Toast: record.Clip(err.Error(), 180), Alert: true}, nil
 		}
-		return plugin.PressResult{Toast: clip(out.Text, 180)}, nil
+		return plugin.PressResult{Toast: record.Clip(out.Text, 180)}, nil
 	}
 
 	bound := plugin.PressParams{Room: c.caseBefore.Room, GroupID: c.caseBefore.GroupID, Person: p.Person}
@@ -145,6 +142,6 @@ func (g *Guard) confirmPress(ctx context.Context, p plugin.PressParams, data str
 	return decisionToast(out, err), nil
 }
 
-func (g *Guard) tellPenalty(ctx context.Context, c Case) {
-	g.noticePerson(ctx, c, c.done()+"。"+appealTip)
+func (g *Desk) tellPenalty(ctx context.Context, c record.Case) {
+	g.noticePerson(ctx, c, present.Status(c)+"。"+present.AppealTip)
 }

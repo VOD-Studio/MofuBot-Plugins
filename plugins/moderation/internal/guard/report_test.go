@@ -7,7 +7,11 @@ import (
 	"time"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
 )
+
+const reportReceipt = "举报请求已收到，谢谢。"
 
 func TestReportRateAndDuplicatesDoNotDiscloseStatus(t *testing.T) {
 	f := start(t, nil)
@@ -34,7 +38,7 @@ func TestReportRateAndDuplicatesDoNotDiscloseStatus(t *testing.T) {
 			}
 		}
 	}
-	if _, err := f.g.Decide(t.Context(), first, Ignore, owner.Name); err != nil {
+	if _, err := f.g.review.Decide(t.Context(), first, record.Ignore, owner.Name, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.order(other, "report", "", "original-0"); got != reportReceipt {

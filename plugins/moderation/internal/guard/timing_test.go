@@ -11,6 +11,10 @@ import (
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/policy"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/telegram"
 )
 
 func awaitSignal(t *testing.T, ctx context.Context, ch <-chan struct{}) {
@@ -74,7 +78,7 @@ func TestPictureResultExpiresWhenPolicyChanges(t *testing.T) {
 			entered, resume := make(chan struct{}), make(chan struct{})
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			f := startHost(t, func(s *Settings) { s.Enforce = name != "试运行切正式" }, func(room *plugintest.Room, call context.Context, method string, raw json.RawMessage) (any, error) {
+			f := startHost(t, func(s *policy.Settings) { s.Enforce = name != "试运行切正式" }, func(room *plugintest.Room, call context.Context, method string, raw json.RawMessage) (any, error) {
 				if method == plugin.MethodHostGenerate {
 					close(entered)
 					select {
@@ -130,7 +134,7 @@ func awaitPicture(t *testing.T, ctx context.Context, slots chan struct{}) {
 
 func checkForm() map[string]any {
 	return map[string]any{
-		"level": "normal", "step1": Delete, "step2": Mute, "step3": Hold, "tell": TellNone, "notices": NoticeAds,
+		"level": "normal", "step1": record.Delete, "step2": record.Mute, "step3": record.Hold, "tell": policy.TellNone, "notices": policy.NoticeAds,
 		"new_hours": 24, "old_days": 7, "old_messages": 20, "mute_hours": 24, "forget_days": 30, "pictures": 0,
 		"check": true, "check_minutes": 5, "check_keep": "kick",
 	}
@@ -139,8 +143,8 @@ func checkForm() map[string]any {
 func TestJoinSettingsReleaseExistingVerification(t *testing.T) {
 	for _, name := range []string{"试运行", "停管", "关闭验证", "改超时处罚", "恢复共用规则"} {
 		t.Run(name, func(t *testing.T) {
-			f := start(t, func(s *Settings) { s.Check = true })
-			key := Group{f.room.SiteID, f.room.RoomID}.key()
+			f := start(t, func(s *policy.Settings) { s.Check = true })
+			key := telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}.Key()
 			if name == "恢复共用规则" {
 				f.policyAction("own", map[string]any{"group": key}, nil)
 			}
@@ -173,7 +177,7 @@ func TestJoinSettingsReleaseExistingVerification(t *testing.T) {
 }
 
 func TestJoinPressExpiresAtDeadline(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check = true })
+	f := start(t, func(s *policy.Settings) { s.Check = true })
 	post := f.beginCheck()
 	f.at = f.at.Add(5 * time.Minute)
 	if out := f.pressCheck(post); out.Toast != "已经过期了" {
@@ -183,13 +187,13 @@ func TestJoinPressExpiresAtDeadline(t *testing.T) {
 	f.g.expire(t.Context())
 	f.expect("mute telegram:50 1200", "unmute telegram:50 0")
 	records := f.cases()
-	if len(records) != 1 || records[0].Value.Kind != KindCheck || records[0].Value.State != Waiting || records[0].Value.Action != Kick {
+	if len(records) != 1 || records[0].Value.Kind != record.KindCheck || records[0].Value.State != record.Waiting || records[0].Value.Action != record.Kick {
 		t.Fatalf("截止后只能提出移出建议，不能踢人：%+v", records)
 	}
 }
 
 func TestJoinHoldProposalDoesNotExtendTemporaryMute(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check, s.CheckKeep = true, true })
+	f := start(t, func(s *policy.Settings) { s.Check, s.CheckKeep = true, true })
 	post := f.beginCheck()
 	f.at = f.at.Add(5 * time.Minute)
 	f.g.expire(t.Context())
@@ -200,15 +204,15 @@ func TestJoinHoldProposalDoesNotExtendTemporaryMute(t *testing.T) {
 	}
 	f.expect("mute telegram:50 1200", "unmute telegram:50 0")
 	records := f.cases()
-	if len(records) != 1 || records[0].Value.State != Waiting || records[0].Value.Action != Hold || records[0].Value.Until != 0 {
+	if len(records) != 1 || records[0].Value.State != record.Waiting || records[0].Value.Action != record.Hold || records[0].Value.Until != 0 {
 		t.Fatalf("不能自动延长临时禁言，只能等管理员确认：%+v", records)
 	}
 }
 
 func TestJoinTimeoutReviewNeedsExplicitConfirmation(t *testing.T) {
-	for _, action := range []string{Kick, Hold} {
+	for _, action := range []string{record.Kick, record.Hold} {
 		t.Run(action, func(t *testing.T) {
-			f := start(t, func(s *Settings) { s.Check, s.CheckKeep = true, action == Hold })
+			f := start(t, func(s *policy.Settings) { s.Check, s.CheckKeep = true, action == record.Hold })
 			f.beginCheck()
 			f.at = f.at.Add(5 * time.Minute)
 			f.g.expire(t.Context())
@@ -240,8 +244,8 @@ func TestJoinTimeoutReviewNeedsExplicitConfirmation(t *testing.T) {
 			}
 			f.g.expire(t.Context())
 			platformAction := action
-			if action == Hold {
-				platformAction = Mute
+			if action == record.Hold {
+				platformAction = record.Mute
 			}
 			f.expect("mute telegram:50 1200", "unmute telegram:50 0", platformAction+" telegram:50 0")
 		})
@@ -249,7 +253,7 @@ func TestJoinTimeoutReviewNeedsExplicitConfirmation(t *testing.T) {
 }
 
 func TestJoinDoesNotPunishAfterTemporaryMuteElapsed(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check, s.CheckKeep = true, true })
+	f := start(t, func(s *policy.Settings) { s.Check, s.CheckKeep = true, true })
 	post := f.beginCheck()
 	f.at = f.at.Add(25 * time.Hour)
 	f.g.expire(t.Context())
@@ -260,7 +264,7 @@ func TestJoinDoesNotPunishAfterTemporaryMuteElapsed(t *testing.T) {
 }
 
 func TestJoinPassInFlightDoesNotExpire(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check = true })
+	f := start(t, func(s *policy.Settings) { s.Check = true })
 	post := f.beginCheck()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -305,7 +309,7 @@ func TestJoinFailuresRetainUnmuteRecovery(t *testing.T) {
 	for _, name := range []string{"发不出按钮", "通过时解禁失败", "验证超时后解禁失败", "试运行后立即重开"} {
 		t.Run(name, func(t *testing.T) {
 			blocked := false
-			f := startHost(t, func(s *Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			f := startHost(t, func(s *policy.Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
 				if name == "发不出按钮" && method == plugin.MethodHostChatSend {
 					return nil, plugintest.Refused("发不出去")
 				}
@@ -343,7 +347,7 @@ func TestJoinFailuresRetainUnmuteRecovery(t *testing.T) {
 					f.at = f.at.Add(5 * time.Minute)
 					f.g.expire(t.Context())
 					records := f.cases()
-					if len(records) != 1 || records[0].Value.Action != Kick || records[0].Value.State != Waiting {
+					if len(records) != 1 || records[0].Value.Action != record.Kick || records[0].Value.State != record.Waiting {
 						t.Fatalf("验证超时只留待办；解禁失败可重试：%+v", records)
 					}
 				}
@@ -367,7 +371,7 @@ func TestJoinFailuresRetainUnmuteRecovery(t *testing.T) {
 func TestManualMuteCanReplaceVerification(t *testing.T) {
 	for _, name := range []string{"成功", "明确拒绝", "执行后返回错误"} {
 		t.Run(name, func(t *testing.T) {
-			f := startHost(t, func(s *Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
+			f := startHost(t, func(s *policy.Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
 				if method == plugin.MethodHostChatModerate {
 					var in plugin.ChatModerateParams
 					if err := json.Unmarshal(raw, &in); err != nil {
@@ -407,7 +411,7 @@ func TestManualMuteCanReplaceVerification(t *testing.T) {
 }
 
 func TestJoinBeforeRoomHasHistory(t *testing.T) {
-	f := startHost(t, func(s *Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	f := startHost(t, func(s *policy.Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
 		if method == plugin.MethodHostChatRooms {
 			return []plugin.ChatRoom{}, nil
 		}
@@ -421,10 +425,10 @@ func TestJoinBeforeRoomHasHistory(t *testing.T) {
 }
 
 func TestJoinSweepReleasesPendingUnderAlreadyDisabledPolicy(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check = true })
+	f := start(t, func(s *policy.Settings) { s.Check = true })
 	f.beginCheck()
 	// 模拟进程启动时读到之前已关闭验证、尚未清理的记录。
-	if err := settings.Put(t.Context(), f.g.host, everywhere, Defaults()); err != nil {
+	if err := policy.SettingsStore.Put(t.Context(), f.g.host, policy.SharedKey, policy.Defaults()); err != nil {
 		t.Fatal(err)
 	}
 	f.g.expire(t.Context())
@@ -432,11 +436,11 @@ func TestJoinSweepReleasesPendingUnderAlreadyDisabledPolicy(t *testing.T) {
 }
 
 func TestPauseReleasesLegacyVerificationWithOriginalPlatformDeadline(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check = true })
-	group := Group{f.room.SiteID, f.room.RoomID}
+	f := start(t, func(s *policy.Settings) { s.Check = true })
+	group := telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}
 	// 旧版本只保存验证截止时间，平台禁言还会持续 24 小时。
 	p := Pending{Group: group, Room: f.room.RoomRef, Person: stranger, Until: f.at.Add(-time.Hour).Unix()}
-	if err := pending.Put(t.Context(), f.g.host, group.person(stranger.ID), p); err != nil {
+	if err := pending.Put(t.Context(), f.g.host, group.PersonKey(stranger.ID), p); err != nil {
 		t.Fatal(err)
 	}
 	f.policyAction("pause", map[string]any{"on": true}, nil)
@@ -444,12 +448,12 @@ func TestPauseReleasesLegacyVerificationWithOriginalPlatformDeadline(t *testing.
 }
 
 func TestGlobalPauseReleasesIndependentGroupVerification(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check = true })
-	group := Group{f.room.SiteID, f.room.RoomID}
-	f.policyAction("own", map[string]any{"group": group.key()}, nil)
+	f := start(t, func(s *policy.Settings) { s.Check = true })
+	group := telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}
+	f.policyAction("own", map[string]any{"group": group.Key()}, nil)
 	post := f.beginCheck()
 	f.policyAction("pause", map[string]any{"on": true}, nil)
-	if set, own, err := f.g.Settings(t.Context(), group); err != nil || !own || !set.GlobalPause {
+	if set, own, err := policy.Read(t.Context(), f.g.host, group); err != nil || !own || !set.GlobalPause {
 		t.Fatalf("全局暂停应覆盖但不删除独立规则：%+v %v %v", set, own, err)
 	}
 	f.expect("mute telegram:50 1200", "unmute telegram:50 0")
@@ -472,15 +476,15 @@ func TestVerificationDoesNotUndoMemberChanges(t *testing.T) {
 	}{
 		{"自行退群", plugin.MemberLeft, stranger, ""},
 		{"群管理员触发离群", plugin.MemberLeft, helper, plugin.MemberChanged},
-		{"外部限制", "restricted", helper, Mute},
+		{"外部限制", "restricted", helper, record.Mute},
 		{"外部解限", "unrestricted", helper, plugin.ModerateUnmute},
-		{"外部封禁", plugin.MemberBanned, helper, Ban},
+		{"外部封禁", plugin.MemberBanned, helper, record.Ban},
 		{"外部解封", "unbanned", helper, plugin.ModerateUnban},
 		{"外部身份变更", plugin.MemberChanged, helper, plugin.MemberChanged},
 		{"本机限制回声", "restricted", plugin.ChatPerson{ID: "telegram:9", Self: true}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := start(t, func(s *Settings) { s.Check = true })
+			f := start(t, func(s *policy.Settings) { s.Check = true })
 			post := f.beginCheck()
 			if err := f.Member(t.Context(), f.room, plugin.MemberParams{Change: tc.event, Person: stranger, By: tc.actor}); err != nil {
 				t.Fatal(err)
@@ -508,7 +512,7 @@ func TestVerificationDoesNotUndoMemberChanges(t *testing.T) {
 					t.Fatalf("外部管理员操作未审计：%+v", records)
 				}
 				c := records[0].Value
-				if c.Kind != KindExternal || c.State != Done || c.Action != tc.want || c.ActorID != tc.actor.ID || c.Last != tc.actor.Name || c.Until != 0 || len(c.History) != 1 || len(c.choices()) != 0 {
+				if c.Kind != record.KindExternal || c.State != record.Done || c.Action != tc.want || c.ActorID != tc.actor.ID || c.Last != tc.actor.Name || c.Until != 0 || len(c.History) != 1 || len(c.Choices()) != 0 {
 					t.Fatalf("应保留真实来源和平台变化，但不推断期限或提供撤销入口：%+v", c)
 				}
 			}
@@ -517,7 +521,7 @@ func TestVerificationDoesNotUndoMemberChanges(t *testing.T) {
 }
 
 func TestUnsupportedRoomsAreNotCollected(t *testing.T) {
-	f := startHost(t, func(s *Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	f := startHost(t, func(s *policy.Settings) { s.Check = true }, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
 		if method == plugin.MethodHostChatRooms {
 			return []plugin.ChatRoom{{RoomRef: room.RoomRef, GroupID: room.RoomID, Platform: "对外接口", Moderation: true, Online: true}}, nil
 		}
@@ -537,7 +541,7 @@ func TestUnsupportedRoomsAreNotCollected(t *testing.T) {
 	if len(f.cases()) != 0 {
 		t.Fatal("不支持的平台不能写进记录")
 	}
-	people, _, err := people.List(t.Context(), f.g.host, "", "")
+	people, _, err := policy.People.List(t.Context(), f.g.host, "", "")
 	if err != nil || len(people) != 0 {
 		t.Fatalf("不支持的平台不能采集成员：%+v, %v", people, err)
 	}

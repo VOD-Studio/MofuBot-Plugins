@@ -12,6 +12,10 @@ import (
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/policy"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/telegram"
 )
 
 // manualRoom 查成员时返回平台现状，不从群的历史消息推断身份。
@@ -70,11 +74,11 @@ func TestManualCommandsOnlyInSupportedGroup(t *testing.T) {
 			})
 			for _, cmd := range []string{"report", "ban", "pardon"} {
 				out, err := s.Say(t.Context(), room, plugin.ChatMessage{ID: cmd, Sender: owner, ReplyTo: "1"}, cmd, "")
-				if err != nil || out.Text != telegramGroups {
+				if err != nil || out.Text != telegram.GroupRequired {
 					t.Fatalf("%s 应说明只支持 Telegram 群：%+v %v", cmd, out, err)
 				}
 			}
-			if list, _, err := cases.List(t.Context(), g.host, "", ""); err != nil || len(list) > 0 {
+			if list, _, err := record.Cases.List(t.Context(), g.host, "", ""); err != nil || len(list) > 0 {
 				t.Fatalf("不支持的群不应留记录：%+v %v", list, err)
 			}
 		})
@@ -96,7 +100,7 @@ func TestManualCommandsRecheckMembership(t *testing.T) {
 	}, nil)
 	f.say(stranger, "早", nil)
 	for _, command := range []string{"ban", "kick", "mute", "pardon"} {
-		if got := f.order(owner, command, "", "1"); got != adminsOnly {
+		if got := f.order(owner, command, "", "1"); got != telegram.AdminsOnly {
 			t.Errorf("%s 应拒绝被撤权的管理员：%s", command, got)
 		}
 	}
@@ -178,7 +182,7 @@ func TestReportButtonAndDeskRecheckTarget(t *testing.T) {
 	}
 	decide := func(audience string) string {
 		t.Helper()
-		r, err := f.Act(t.Context(), plugin.UIRequest{UI: "desk", Viewer: plugin.Viewer{Audience: audience}, Lang: "zh", Action: "decide", Args: map[string]any{"id": id, "action": Ban}})
+		r, err := f.Act(t.Context(), plugin.UIRequest{UI: "desk", Viewer: plugin.Viewer{Audience: audience}, Lang: "zh", Action: "decide", Args: map[string]any{"id": id, "action": record.Ban}})
 		if err != nil {
 			return err.Error()
 		}
@@ -250,9 +254,9 @@ func TestPardonKeepsFailedActionAvailable(t *testing.T) {
 				did = append(did, "unban telegram:50 0")
 			}
 			for _, e := range f.cases() {
-				want := Done
-				if failed == plugin.ModerateUnmute && e.Value.Action == Ban {
-					want = Undone
+				want := record.Done
+				if failed == plugin.ModerateUnmute && e.Value.Action == record.Ban {
+					want = record.Undone
 				}
 				if e.Value.State != want {
 					t.Fatalf("%s 应为 %s：%+v", e.Value.Action, want, e.Value)
@@ -265,7 +269,7 @@ func TestPardonKeepsFailedActionAvailable(t *testing.T) {
 			}
 			f.expect("mute telegram:50 86400", "ban telegram:50 0", "unban telegram:50 0", "unmute telegram:50 0")
 			for _, e := range f.cases() {
-				if e.Value.State != Undone {
+				if e.Value.State != record.Undone {
 					t.Fatalf("重试应更新仍生效的处罚：%+v", e.Value)
 				}
 			}
@@ -292,9 +296,9 @@ func TestManualMuteSupersedesVerificationOnlyWhenExecuted(t *testing.T) {
 				}
 				return nil
 			})
-			set := Defaults()
+			set := policy.Defaults()
 			set.Enforce, set.Check = true, true
-			if err := settings.Put(t.Context(), f.g.host, everywhere, set); err != nil {
+			if err := policy.SettingsStore.Put(t.Context(), f.g.host, policy.SharedKey, set); err != nil {
 				t.Fatal(err)
 			}
 			post := f.beginCheck()
@@ -320,7 +324,7 @@ func TestManualMuteSupersedesVerificationOnlyWhenExecuted(t *testing.T) {
 }
 
 func TestReportButtonBanCancelsVerificationTimeout(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Check = true })
+	f := start(t, func(s *policy.Settings) { s.Check = true })
 	post := f.beginCheck()
 	f.room.Put(plugin.ChatMessage{ID: "reported", Sender: stranger})
 	f.order(owner, "report", "", "reported")
@@ -347,12 +351,12 @@ func TestManualReversalOnlyCancelsVerificationWhenItUnmutes(t *testing.T) {
 		start, reverse, result, check string
 		desk                          bool
 	}{
-		{"mute", Undo, "已撤销", "已经过期了", true},
+		{"mute", record.Undo, "已撤销", "已经过期了", true},
 		{"mute", "pardon", "解除禁言成功", "已经过期了", false},
 		{"ban", "pardon", "解除封禁成功", "好了，可以说话了", false},
 	} {
 		t.Run(example.start+"/"+example.reverse, func(t *testing.T) {
-			f := start(t, func(s *Settings) { s.Check = true })
+			f := start(t, func(s *policy.Settings) { s.Check = true })
 			f.room.Put(plugin.ChatMessage{ID: "previous", Sender: stranger})
 			if got := f.confirmOrder(owner, example.start, "", "previous"); !strings.HasPrefix(got, "已把") {
 				t.Fatalf("没有先执行历史处罚：%s", got)
@@ -365,7 +369,7 @@ func TestManualReversalOnlyCancelsVerificationWhenItUnmutes(t *testing.T) {
 			if example.desk {
 				out, err := f.Act(t.Context(), plugin.UIRequest{
 					UI: "desk", Lang: "zh", Viewer: plugin.Viewer{Audience: plugin.ForAdmin},
-					Action: "decide", Args: map[string]any{"id": f.cases()[0].Key, "action": Undo},
+					Action: "decide", Args: map[string]any{"id": f.cases()[0].Key, "action": record.Undo},
 				})
 				if err != nil || out.Toast == nil || out.Toast.Text != example.result {
 					t.Fatalf("后台应解除禁言：%+v %v", out, err)
@@ -400,7 +404,7 @@ func TestReportPersistsBeforeSendingAndRetries(t *testing.T) {
 		}
 		return nil
 	})
-	if err := settings.Put(t.Context(), f.g.host, everywhere, Defaults()); err != nil {
+	if err := policy.SettingsStore.Put(t.Context(), f.g.host, policy.SharedKey, policy.Defaults()); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", filepath.Join(store, "test", "data.db"))

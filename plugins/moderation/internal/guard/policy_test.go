@@ -11,10 +11,14 @@ import (
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/policy"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/telegram"
 )
 
 func TestNewcomerObservationSurvivesEarlyMessages(t *testing.T) {
-	f := start(t, func(s *Settings) {
+	f := start(t, func(s *policy.Settings) {
 		s.Check, s.NewLinks, s.NewHours, s.OldDays, s.OldMessages = true, true, 1, 1, 4
 	})
 	veteran := plugin.ChatPerson{ID: "telegram:60", Name: "老成员"}
@@ -50,9 +54,9 @@ func TestNewcomerObservationSurvivesEarlyMessages(t *testing.T) {
 func TestWarningStepsAreIndependentAcrossModesAndSites(t *testing.T) {
 	other := plugintest.NewRoom(t)
 	other.SiteID = "another-site" // 同一房间编号和同一 Telegram 用户也必须隔离。
-	f := startHost(t, func(s *Settings) {
-		s.Enforce, s.Check, s.Tell = false, true, TellRoom
-		s.Steps = [3]string{Warn, Mute, Hold}
+	f := startHost(t, func(s *policy.Settings) {
+		s.Enforce, s.Check, s.Tell = false, true, policy.TellRoom
+		s.Steps = [3]string{record.Warn, record.Mute, record.Hold}
 	}, func(room *plugintest.Room, ctx context.Context, method string, raw json.RawMessage) (any, error) {
 		var in struct{ Room plugin.RoomRef }
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -63,7 +67,7 @@ func TestWarningStepsAreIndependentAcrossModesAndSites(t *testing.T) {
 		}
 		return room.Host(ctx, method, raw)
 	})
-	otherGroup := Group{other.SiteID, other.RoomID}
+	otherGroup := telegram.Group{SiteID: other.SiteID, GroupID: other.RoomID}
 	if err := f.Member(t.Context(), f.room, plugin.MemberParams{Change: plugin.MemberJoined, Person: stranger, By: stranger}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,11 +81,11 @@ func TestWarningStepsAreIndependentAcrossModesAndSites(t *testing.T) {
 	if len(f.room.Posts()) != 0 {
 		t.Fatal("试运行不私信，不开启验证")
 	}
-	f.policyAction("own", map[string]any{"group": otherGroup.key()}, nil)
+	f.policyAction("own", map[string]any{"group": otherGroup.Key()}, nil)
 	form := checkForm()
-	form["step1"], form["tell"] = Delete, TellNone
-	f.policyAction("save", map[string]any{"group": otherGroup.key()}, form)
-	f.policyAction("enforce", map[string]any{"group": otherGroup.key(), "on": true}, nil)
+	form["step1"], form["tell"] = record.Delete, policy.TellNone
+	f.policyAction("save", map[string]any{"group": otherGroup.Key()}, form)
+	f.policyAction("enforce", map[string]any{"group": otherGroup.Key(), "on": true}, nil)
 	f.policyAction("enforce", map[string]any{"on": true}, nil)
 	f.say(stranger, ad, nil)
 	f.expect("delete 3")
@@ -101,13 +105,13 @@ func TestWarningStepsAreIndependentAcrossModesAndSites(t *testing.T) {
 	var reviews, trials int
 	for _, e := range f.cases() {
 		c := e.Value
-		if c.State == Waiting {
+		if c.State == record.Waiting {
 			reviews++
-			if c.Group != (Group{f.room.SiteID, f.room.RoomID}) || c.Action != Mute || c.Hours != 24 || c.Until != 0 {
+			if c.Group != (telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}) || c.Action != record.Mute || c.Hours != 24 || c.Until != 0 {
 				t.Fatalf("24 小时禁言应只有未执行的原群待办：%+v", c)
 			}
 		}
-		if c.State == Trial {
+		if c.State == record.Trial {
 			trials++
 		}
 	}
@@ -118,7 +122,7 @@ func TestWarningStepsAreIndependentAcrossModesAndSites(t *testing.T) {
 }
 
 func TestExpiryNoticeIsPrivateAtMostOnceAndDoesNotUnmute(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Steps[0], s.MuteHours, s.Tell = Mute, 1, TellNone })
+	f := start(t, func(s *policy.Settings) { s.Steps[0], s.MuteHours, s.Tell = record.Mute, 1, policy.TellNone })
 	now := f.at
 	f.say(stranger, ad, func(m *plugin.ChatMessage) { m.SentAt = now.Add(-time.Hour).Unix() })
 	id := f.cases()[0].Key
@@ -129,23 +133,26 @@ func TestExpiryNoticeIsPrivateAtMostOnceAndDoesNotUnmute(t *testing.T) {
 	if err := f.Member(t.Context(), f.room, plugin.MemberParams{Change: "restricted", Person: stranger, By: helper}); err != nil {
 		t.Fatal(err)
 	}
-	f.g.expireCases(t.Context(), f.at)
+	f.g.review.Expire(t.Context(), f.at)
 	initial := f.room.Posts()
 	if len(initial) != 1 || initial[0].Person != stranger.ID || !strings.Contains(initial[0].Text, "/appeal") {
 		t.Fatalf("正式禁言应私信当事人如何申诉，但期限未到不能提前发到期通知：%+v", initial)
 	}
 	f.at = f.at.Add(time.Second)
-	f.g.expireCases(t.Context(), f.at)
+	f.g.review.Expire(t.Context(), f.at)
 	again := New()
-	again.host, again.now = f.g.host, f.g.now
-	again.expireCases(t.Context(), f.at)
+	again.now = f.g.now
+	if err := again.Plugin().Init(t.Context(), f.g.host, plugin.InitializeParams{}); err != nil {
+		t.Fatal(err)
+	}
+	again.review.Expire(t.Context(), f.at)
 	f.expect("delete 1", "mute telegram:50 3600")
 	posts := f.room.Posts()
 	if len(posts) != 2 || posts[1].Person != stranger.ID || !strings.Contains(posts[1].Text, "期限已到") || strings.Contains(posts[1].Text, "已解禁") {
 		t.Fatalf("到期只私信一次，且不能声明解除外部管理员的新处罚：%+v", posts)
 	}
-	c, found, err := cases.Get(t.Context(), f.g.host, id)
-	if err != nil || !found || c.State != Expired {
+	c, found, err := record.Cases.Get(t.Context(), f.g.host, id)
+	if err != nil || !found || c.State != record.Expired {
 		t.Fatalf("到期状态应持久化：%+v %v", c, err)
 	}
 }
@@ -153,39 +160,39 @@ func TestExpiryNoticeIsPrivateAtMostOnceAndDoesNotUnmute(t *testing.T) {
 func TestLegacyPolicyKeepsExistingStrikesWithoutNewOptIns(t *testing.T) {
 	f := start(t, nil)
 	ctx := t.Context()
-	legacy := plugin.Collection[json.RawMessage]{Name: settings.Name, Scope: plugin.PerPlugin}
-	if err := legacy.Put(ctx, f.g.host, everywhere, json.RawMessage(`{
+	legacy := plugin.Collection[json.RawMessage]{Name: policy.SettingsStore.Name, Scope: plugin.PerPlugin}
+	if err := legacy.Put(ctx, f.g.host, policy.SharedKey, json.RawMessage(`{
 		"enforce":true,"level":"normal","new_hours":24,"old_days":7,"old_messages":20,
 		"steps":["delete","mute","hold"],"mute_hours":24,"forget_days":30,
 		"check_minutes":5,"notices":"ads","tell":"none","pictures":0
 	}`)); err != nil {
 		t.Fatal(err)
 	}
-	group := Group{f.room.SiteID, f.room.RoomID}
-	if set, _, err := f.g.Settings(ctx, group); err != nil || set.GlobalPause || set.Daily || set.Check {
+	group := telegram.Group{SiteID: f.room.SiteID, GroupID: f.room.RoomID}
+	if set, _, err := policy.Read(ctx, f.g.host, group); err != nil || set.GlobalPause || set.Daily || set.Check {
 		t.Fatalf("升级旧规则不能突然暂停群或开启私信日报、验证：%+v %v", set, err)
 	}
-	p := Person{First: f.at.Add(-31 * 24 * time.Hour).Unix(), Strikes: []int64{f.at.Add(-31 * 24 * time.Hour).Unix(), f.at.Add(-2 * time.Hour).Unix()}}
-	if err := people.Put(ctx, f.g.host, group.person(stranger.ID), p); err != nil {
+	p := policy.Person{First: f.at.Add(-31 * 24 * time.Hour).Unix(), Strikes: []int64{f.at.Add(-31 * 24 * time.Hour).Unix(), f.at.Add(-2 * time.Hour).Unix()}}
+	if err := policy.People.Put(ctx, f.g.host, group.PersonKey(stranger.ID), p); err != nil {
 		t.Fatal(err)
 	}
 	f.say(stranger, ad, nil)
 	f.expect("delete 1")
 	c := f.cases()[0].Value
-	if c.State != Waiting || c.Action != Mute || c.Hours != 24 {
+	if c.State != record.Waiting || c.Action != record.Mute || c.Hours != 24 {
 		t.Fatalf("旧计次应仍累计，但过期一次已失效，24h 建议不能自动执行：%+v", c)
 	}
 }
 
 func TestWarningUndoLeavesOtherStrikesInSameSecond(t *testing.T) {
-	f := start(t, func(s *Settings) { s.Steps = [3]string{Warn, Warn, Warn} })
+	f := start(t, func(s *policy.Settings) { s.Steps = [3]string{record.Warn, record.Warn, record.Warn} })
 	for range 6 {
 		f.say(stranger, ad, nil) // 第一条和第六条各计一次，时钟停在同一秒。
 	}
-	var warnings []Case
+	var warnings []record.Case
 	var first string
 	for _, e := range f.cases() {
-		if c := e.Value; c.Action == Warn {
+		if c := e.Value; c.Action == record.Warn {
 			warnings = append(warnings, c)
 			if c.MessageID == "1" {
 				first = e.Key
@@ -195,12 +202,12 @@ func TestWarningUndoLeavesOtherStrikesInSameSecond(t *testing.T) {
 	if len(warnings) != 2 || first == "" {
 		t.Fatalf("同一秒应分别记两次警告：%+v", warnings)
 	}
-	if _, err := f.g.Decide(t.Context(), first, Undo, "后台"); err != nil {
+	if _, err := f.g.review.Decide(t.Context(), first, record.Undo, "后台", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.expect("delete 1", "delete 2", "delete 3", "delete 4", "delete 5", "delete 6")
-	left := slices.DeleteFunc(warnings, func(c Case) bool { return c.MessageID == "1" })[0]
-	p, _, err := people.Get(t.Context(), f.g.host, left.person(stranger.ID))
+	left := slices.DeleteFunc(warnings, func(c record.Case) bool { return c.MessageID == "1" })[0]
+	p, _, err := policy.People.Get(t.Context(), f.g.host, left.PersonKey(stranger.ID))
 	if err != nil || !slices.Equal(p.Strikes, []int64{left.StrikeAt}) || len(f.room.Posts()) != 2 {
 		t.Fatalf("撤回警告只撤当前计次，不应请求解禁或再次发私信：%+v %v", p, err)
 	}

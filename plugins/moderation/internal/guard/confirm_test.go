@@ -10,6 +10,9 @@ import (
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/plugintest"
+
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/policy"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/moderation/internal/record"
 )
 
 func postRoom(post plugintest.Post) *plugintest.Room {
@@ -87,7 +90,7 @@ func TestManualConfirmationBindsUserMessageRoomAndExpiry(t *testing.T) {
 		t.Fatalf("取消后不能执行：%+v", out)
 	}
 	second := start()
-	f.at = f.at.Add(confirmFor)
+	f.at = f.at.Add(2 * time.Minute)
 	if out := f.pressPost(second, owner, second.Buttons[0][0].Data); !out.Alert {
 		t.Fatalf("过期边界不可执行：%+v", out)
 	}
@@ -172,7 +175,7 @@ func TestGroupConfirmationReplaysAndRefusalsDoNotPunishOrDelete(t *testing.T) {
 	data := "c:ban:" + f.cases()[0].Key
 	wrong := postRoom(original)
 	wrong.RoomID += ":another-group"
-	if out, _ := f.Press(t.Context(), wrong, original.MessageID, owner, data); out.Toast != errGone.Error() {
+	if out, _ := f.Press(t.Context(), wrong, original.MessageID, owner, data); out.Toast != record.ErrGone.Error() {
 		t.Fatalf("同站不同群不能请求确认：%+v", out)
 	}
 	if out := f.pressPost(original, owner, data); out.Alert {
@@ -228,9 +231,9 @@ func TestCardConfirmationDoesNotApplyChangedDuration(t *testing.T) {
 		t.Fatalf("24 小时禁言需要二次确认：%+v", out)
 	}
 	q := f.confirmPost()
-	set := Defaults()
+	set := policy.Defaults()
 	set.MuteHours = 48
-	if err := settings.Put(t.Context(), f.g.host, everywhere, set); err != nil {
+	if err := policy.SettingsStore.Put(t.Context(), f.g.host, policy.SharedKey, set); err != nil {
 		t.Fatal(err)
 	}
 	if out := f.pressPost(q, owner, q.Buttons[0][0].Data); !out.Alert || !strings.Contains(out.Toast, "时长已变更") {
@@ -275,15 +278,15 @@ func TestOlderCaseCannotLiftNewerMute(t *testing.T) {
 	old := f.cases()[0].Key
 	f.at = f.at.Add(time.Minute)
 	f.order(owner, "mute", "2h", "1")
-	if _, err := f.g.Decide(t.Context(), old, Undo, owner.Name); err == nil || !strings.Contains(err.Error(), "更新的限制") {
+	if _, err := f.g.review.Decide(t.Context(), old, record.Undo, owner.Name, nil); err == nil || !strings.Contains(err.Error(), "更新的限制") {
 		t.Fatalf("撤销旧记录不能解除新的禁言：%v", err)
 	}
 	f.expect("mute telegram:50 3600", "mute telegram:50 7200")
 	newer := f.cases()[0].Key
-	if _, err := f.g.Decide(t.Context(), newer, Undo, owner.Name); err != nil {
+	if _, err := f.g.review.Decide(t.Context(), newer, record.Undo, owner.Name, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.g.Decide(t.Context(), old, Trust, owner.Name); err == nil {
+	if _, err := f.g.review.Decide(t.Context(), old, record.Trust, owner.Name, nil); err == nil {
 		t.Fatal("新处罚解除后，旧记录也不能再次发解禁请求")
 	}
 	f.expect("mute telegram:50 3600", "mute telegram:50 7200", "unmute telegram:50 0")
