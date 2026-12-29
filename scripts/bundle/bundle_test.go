@@ -223,3 +223,93 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckNotes(t *testing.T) {
+	root := t.TempDir()
+	m := plugin.Manifest{ID: "demo", Version: "1.1.0", MinMofuBot: "0.2.35"}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "notes.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacy := `{"1.1.0":{"min_mofubot":"0.2.35","en":"Adds feature","zh":"新增功能","ja":"機能を追加"}}`
+	write(legacy)
+	if err := checkNotes(root, m, false); err != nil {
+		t.Fatalf("已发布旧版不应强制要求 details：%v", err)
+	}
+	if err := checkNotes(root, m, true); err == nil {
+		t.Error("未发布新版缺少 details 时应报错")
+	}
+
+	write(`{"1.1.0":{"min_mofubot":"0.2.35","en":"Adds feature","zh":"新增功能","ja":"機能を追加","details":["新增某项能力"]}}`)
+	if err := checkNotes(root, m, true); err != nil {
+		t.Fatalf("带 details 的新版应通过：%v", err)
+	}
+
+	write(`{"1.1.0":{"min_mofubot":"0.2.35","en":"Adds feature","zh":"新增功能","ja":"機能を追加","details":["  "]}}`)
+	if err := checkNotes(root, m, true); err == nil {
+		t.Error("空白的 details 条目应被拒绝")
+	}
+
+	write(`{"1.1.0":{"min_mofubot":"0.2.35","en":"Adds feature","zh":"新增功能","ja":"機能を追加","detail":["拼写错误"]}}`)
+	if err := checkNotes(root, m, true); err == nil {
+		t.Error("未知字段应被拒绝")
+	}
+}
+
+func TestPublishedIgnoresExternalModChanges(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	run := func(name string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(work, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/testplugins\n\ngo 1.24\n")
+	write("go.sum", "example.com/sdk v1.0.0 h1:aaa=\n")
+	write("internal/shared/shared.go", "package shared\n\nfunc Value() string { return \"v1\" }\n")
+	write("plugins/demo/plugin.json", `{"id":"demo","version":"1.0.0"}`)
+	write("plugins/demo/capabilities.json", `{}`)
+	write("plugins/demo/main.go", "package main\n\nimport \"example.com/testplugins/internal/shared\"\n\nfunc main() { _ = shared.Value() }\n")
+
+	run("git", "init", "-q")
+	run("git", "config", "user.name", "tester")
+	run("git", "config", "user.email", "test@example.org")
+	run("git", "add", ".")
+	run("git", "commit", "-q", "-m", "initial")
+	run("git", "tag", "demo/v1.0.0")
+
+	// 外部模块摘要与测试文件变化不应迫使未改动插件升版。
+	write("go.sum", "example.com/sdk v1.1.0 h1:bbb=\n")
+	write("plugins/demo/main_test.go", "package main\n")
+	already, err := published("demo", [3]int{1, 0, 0})
+	if err != nil || !already {
+		t.Fatalf("仅外部依赖或测试变化应视为已发布：already=%v err=%v", already, err)
+	}
+
+	// 插件依赖的共享内部包变化时，仍需提高版本号。
+	write("internal/shared/shared.go", "package shared\n\nfunc Value() string { return \"v2\" }\n")
+	if _, err := published("demo", [3]int{1, 0, 0}); err == nil {
+		t.Error("共享内部包变化后应要求提高版本号")
+	}
+
+	// 恢复共享包、修改插件自身代码时，也应要求提高版本号。
+	write("internal/shared/shared.go", "package shared\n\nfunc Value() string { return \"v1\" }\n")
+	write("plugins/demo/main.go", "package main\n\nimport \"example.com/testplugins/internal/shared\"\n\nfunc main() { println(shared.Value()) }\n")
+	if _, err := published("demo", [3]int{1, 0, 0}); err == nil {
+		t.Error("插件源码变化后应要求提高版本号")
+	}
+}

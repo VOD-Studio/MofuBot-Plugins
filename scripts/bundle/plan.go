@@ -49,8 +49,17 @@ func checkLayout(root string) error {
 // languages 是除英文外必须写全的语言。
 var languages = []string{"zh", "ja"}
 
+// releaseNote 描述插件单个版本的更新说明：en/zh/ja 给后台版本选择器看，details 给 GitHub Release 展示具体改动。
+type releaseNote struct {
+	En         string   `json:"en"`
+	Zh         string   `json:"zh"`
+	Ja         string   `json:"ja"`
+	MinMofuBot string   `json:"min_mofubot,omitempty"`
+	Details    []string `json:"details,omitempty"`
+}
+
 // checkText 检查名称、说明和配置项的写法，以及当前版本的更新说明。
-func checkText(root string, m plugin.Manifest) error {
+func checkText(root string, m plugin.Manifest, requireDetails bool) error {
 	if m.Icon == "" || m.Network == nil {
 		return errors.New("请写明 icon 和 network，不联网时 network 写 []")
 	}
@@ -77,21 +86,51 @@ func checkText(root string, m plugin.Manifest) error {
 			}
 		}
 	}
+	return checkNotes(root, m, requireDetails)
+}
+
+func checkNotes(root string, m plugin.Manifest, requireDetails bool) error {
 	data, err := os.ReadFile(filepath.Join(root, "notes.json"))
 	if err != nil {
 		return err
 	}
-	var notes map[string]map[string]string
-	if err := json.Unmarshal(data, &notes); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var notes map[string]releaseNote
+	if err := dec.Decode(&notes); err != nil {
 		return fmt.Errorf("notes.json：%w", err)
 	}
-	if notes[m.Version]["min_mofubot"] != m.MinMofuBot {
+	for ver, note := range notes {
+		if _, err := version(ver); err != nil {
+			return fmt.Errorf("notes.json：%w", err)
+		}
+		for i, item := range note.Details {
+			if strings.TrimSpace(item) == "" {
+				return fmt.Errorf("notes.json 中 %s 的第 %d 条 details 不能为空", ver, i+1)
+			}
+		}
+	}
+	current, ok := notes[m.Version]
+	if !ok {
+		return fmt.Errorf("notes.json 缺少 %s 的更新说明", m.Version)
+	}
+	if current.MinMofuBot != m.MinMofuBot {
 		return errors.New("notes.json 中当前版本的 min_mofubot 与 plugin.json 不一致")
 	}
-	for _, lang := range append([]string{"en"}, languages...) {
-		if notes[m.Version][lang] == "" {
-			return fmt.Errorf("notes.json 缺少 %s 的 %s 更新说明", m.Version, lang)
+	for _, field := range []struct {
+		lang string
+		text string
+	}{
+		{"en", current.En},
+		{"zh", current.Zh},
+		{"ja", current.Ja},
+	} {
+		if strings.TrimSpace(field.text) == "" {
+			return fmt.Errorf("notes.json 缺少 %s 的 %s 更新说明", m.Version, field.lang)
 		}
+	}
+	if requireDetails && len(current.Details) == 0 {
+		return fmt.Errorf("notes.json 缺少 %s 的 details 变更详情，请分条写清具体改动", m.Version)
 	}
 	return nil
 }
@@ -168,11 +207,21 @@ func version(text string) ([3]int, error) {
 	return parts, nil
 }
 
+func hasReleaseTags() bool {
+	out, err := exec.Command("git", "tag", "--list", "*/v*").Output()
+	return err == nil && len(bytes.TrimSpace(out)) > 0
+}
+
+func hasTag(id, ver string) bool {
+	return exec.Command("git", "show-ref", "--verify", "--quiet", "refs/tags/"+id+"/v"+ver).Run() == nil
+}
+
 func manifests(newOnly bool) ([]plugin.Manifest, error) {
 	dirs, err := os.ReadDir("plugins")
 	if err != nil {
 		return nil, err
 	}
+	checkDetails := newOnly || hasReleaseTags()
 	var list []plugin.Manifest
 	for _, dir := range dirs {
 		if !dir.IsDir() {
@@ -193,12 +242,13 @@ func manifests(newOnly bool) ([]plugin.Manifest, error) {
 		if !validID.MatchString(m.ID) || m.ID != dir.Name() || m.Protocol != plugin.ProtocolVersion || m.Name == "" || m.Description == "" || m.Author == "" {
 			return nil, fmt.Errorf("%s 的插件清单无效", dir.Name())
 		}
-		if err := checkText(root, m); err != nil {
-			return nil, fmt.Errorf("%s：%w", dir.Name(), err)
-		}
 		v, err := version(m.Version)
 		if err != nil {
 			return nil, err
+		}
+		requireDetails := checkDetails && !hasTag(m.ID, m.Version)
+		if err := checkText(root, m, requireDetails); err != nil {
+			return nil, fmt.Errorf("%s：%w", dir.Name(), err)
 		}
 		if newOnly {
 			already, err := published(m.ID, v)
@@ -214,7 +264,8 @@ func manifests(newOnly bool) ([]plugin.Manifest, error) {
 	return list, nil
 }
 
-// 只比较插件实际引用的代码、嵌入文件和外部模块，其他插件的依赖升级不影响这个版本。
+// 只比较插件自身的代码、共享内部包、嵌入文件和清单。
+// 外部模块（例如插件 SDK）升级时不强迫未改动的插件发版；确实需要随依赖修复重打包时，手动提高受影响插件的版本号。
 func published(id string, next [3]int) (bool, error) {
 	prefix := id + "/v"
 	tags, err := exec.Command("git", "tag", "--list", prefix+"*").Output()
@@ -239,8 +290,7 @@ func published(id string, next [3]int) (bool, error) {
 	}
 	const inputs = `{{with .Module}}{{if .Main}}dir {{$.Dir}}
 {{range $.EmbedFiles}}file {{$.Dir}}/{{.}}
-{{end}}{{else}}sum {{.Path}} {{.Version}} {{.Sum}}
-{{end}}{{end}}`
+{{end}}{{end}}{{end}}`
 	list := exec.Command("go", "list", "-deps", "-f", inputs, "./plugins/"+id)
 	list.Env = append(os.Environ(), "CGO_ENABLED=0")
 	list.Stderr = os.Stderr
@@ -249,14 +299,6 @@ func published(id string, next [3]int) (bool, error) {
 		return false, err
 	}
 	ref := "refs/tags/" + tag
-	old, err := exec.Command("git", "show", ref+":go.sum").Output()
-	if err != nil {
-		return false, err
-	}
-	sums := make(map[string]bool)
-	for line := range strings.SplitSeq(string(old), "\n") {
-		sums[line] = true
-	}
 	args := []string{"diff", "--quiet", ref, "--", "plugins/" + id + "/plugin.json", "plugins/" + id + "/capabilities.json", ":(exclude)**/*_test.go"}
 	for line := range strings.SplitSeq(string(paths), "\n") {
 		kind, value, _ := strings.Cut(line, " ")
@@ -265,10 +307,6 @@ func published(id string, next [3]int) (bool, error) {
 			args = append(args, filepath.Join(value, "*.go"))
 		case "file":
 			args = append(args, value)
-		case "sum":
-			if !sums[value] {
-				return false, fmt.Errorf("%s 的依赖已变化，请提高 plugin.json 的版本号：%s", id, value)
-			}
 		}
 	}
 	if err := exec.Command("git", args...).Run(); err != nil {
