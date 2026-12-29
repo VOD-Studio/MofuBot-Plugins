@@ -14,7 +14,7 @@ import (
 const beforeFirstDigest = "-" // 初次检查时还没到点，可以在今天发。
 
 // daily 到点取前一天的简报。已生成的简报即使错过时段，也在投递队列中保留。
-func (n *Notice) daily(ctx context.Context, repo string, list []target) error {
+func (n *Notice) daily(ctx context.Context, repo string, list []target, limited bool) error {
 	now := n.Desk.Now().In(n.zone)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, n.zone)
 	from := today.AddDate(0, 0, -1)
@@ -33,11 +33,18 @@ func (n *Notice) daily(ctx context.Context, repo string, list []target) error {
 			slot := time.Date(today.Year(), today.Month(), today.Day(), hour, 0, 0, 0, n.zone)
 			enabledInTime := t.state.DigestDay != "" || !enabledAt.IsZero() && enabledAt.Before(slot)
 			if enabledInTime && now.Hour() < hour+3 {
-				due = append(due, i)
+				if limited {
+					list[i].check.skipped = true
+				} else {
+					due = append(due, i)
+				}
 				continue
 			}
 			t.state.DigestDay = day // 停机错过时段或到点后才打开，不生成这一天的。
 		} else {
+			continue
+		}
+		if limited {
 			continue
 		}
 		t.dirty = true
@@ -51,6 +58,10 @@ func (n *Notice) daily(ctx context.Context, repo string, list []target) error {
 		return errors.Join(errs...)
 	}
 	text, err := n.digest(ctx, repo, from, today)
+	failure := Failure(err)
+	for _, i := range due {
+		list[i].check.record(failure, false)
+	}
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}

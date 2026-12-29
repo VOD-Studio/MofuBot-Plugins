@@ -73,6 +73,8 @@ const (
 
 // Notice 是把一个仓库的动态发到一个群或私聊。同一个地方和仓库只有一条。
 type Notice struct {
+	// ID 在退订后重新订阅时更换。旧订阅保留空值。
+	ID   string         `json:"id,omitempty"`
 	Room plugin.RoomRef `json:"room"`
 	Name string         `json:"name"`
 	// Direct 表示是和管理员的私聊。

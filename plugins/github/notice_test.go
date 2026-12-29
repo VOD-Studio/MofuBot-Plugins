@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,6 +32,71 @@ func (b *bench) notify(where plugin.RoomRef, digest string, on ...any) {
 	b.Helper()
 	if out := b.act("notice", nil, map[string]any{"room": issue.Key(where), "repo": "o/app", "on": on, "digest": digest}); len(out.Errors) > 0 {
 		b.Fatal(out.Errors)
+	}
+}
+
+func TestBindTopicAndSubscribe(t *testing.T) {
+	b := setup(t)
+	topic := plugin.RoomRef{SiteID: room.SiteID, RoomID: room.RoomID + "/43"}
+	b.group.extraRooms = []plugin.ChatRoom{{RoomRef: topic, Name: "更新", Platform: "Telegram"}}
+	b.hub.releases = []gh.Release{{Tag: "v1", Published: b.now.Add(-time.Hour), Body: "旧版说明"}}
+	if page := b.page("/settings"); !strings.Contains(page, "更新 · 话题 #43") {
+		t.Fatal("绑定页没有区分话题和群")
+	}
+	form := map[string]any{"repo": "o/app", "room": issue.Key(topic), "on": []any{issue.OnRelease}}
+	out := b.act("notice-preview", map[string]any{"kind": issue.OnRelease}, form)
+	raw, err := json.Marshal(out.Ops)
+	if err != nil || !strings.Contains(string(raw), "旧版说明") || strings.Contains(string(raw), "notice-resend") {
+		t.Fatalf("绑定前应该能预览，但不能直接补发：%s，%v", raw, err)
+	}
+	s, err := b.desk.Settings(t.Context())
+	if err != nil || len(s.Notices) != 0 || len(s.Rooms[issue.Key(topic)]) != 0 || len(b.group.sent) != 0 {
+		t.Fatalf("预览不应保存或发送：%+v，%v", s, err)
+	}
+	if reply := b.act("bind", nil, form); !strings.HasPrefix(reply.To, "/notices/detail?") {
+		t.Fatalf("未打开刚刚保存的订阅：%+v", reply)
+	}
+	s, err = b.desk.Settings(t.Context())
+	if err != nil || len(s.Rooms[issue.Key(topic)]) != 1 || s.Rooms[issue.Key(topic)][0] != "o/app" || len(s.Notices) != 1 || s.Notices[0].Room != topic {
+		t.Fatalf("绑定与订阅必须同时落到话题：%+v，%v", s, err)
+	}
+	if sent := b.look(); len(sent) != 0 {
+		t.Fatalf("不应自动推送旧版本：%+v", sent)
+	}
+	b.now = b.now.Add(5 * time.Minute)
+	b.hub.releases = []gh.Release{{Tag: "v2", Published: b.now}, {Tag: "v3-beta", Prerelease: true, Published: b.now}}
+	if sent := b.look(); len(sent) != 1 || sent[0].Room != topic || !strings.Contains(sent[0].Text, "v2") || strings.Contains(sent[0].Text, "v3-beta") {
+		t.Fatalf("只应向话题推送新正式版：%+v", sent)
+	}
+	for _, lang := range []string{"zh", "en", "ja"} {
+		req := plugin.UIRequest{
+			UI: "github", Lang: lang, Viewer: plugin.Viewer{Audience: plugin.ForAdmin},
+			Route: plugin.Route{Path: "/notices/detail", Query: map[string]string{"key": issue.Key(topic) + "|o/app"}},
+		}
+		v, err := b.Open(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(v)
+		if err != nil || !strings.Contains(string(raw), "v2") || !strings.Contains(string(raw), "#43") || strings.Contains(string(raw), "v3-beta") {
+			t.Fatalf("%s 的通知记录和实际投递不一致：%s，%v", lang, raw, err)
+		}
+	}
+}
+
+func TestBindRejectsInvalidTargets(t *testing.T) {
+	b := setup(t)
+	other := plugin.RoomRef{SiteID: "s", RoomID: "other:123"}
+	b.group.extraRooms = []plugin.ChatRoom{{RoomRef: other, Name: "另一个平台", Platform: "Other"}}
+	for _, key := range []string{issue.Key(private), issue.Key(other), issue.Key(room) + "/404", ""} {
+		out := b.act("bind", nil, map[string]any{"repo": "o/app", "room": key, "on": []any{issue.OnRelease}})
+		if out.Errors["room"] == "" {
+			t.Fatalf("不允许绑定 %q：%+v", key, out)
+		}
+	}
+	s, err := b.desk.Settings(t.Context())
+	if err != nil || len(s.Notices) != 0 || len(s.Rooms) != 1 || len(s.Rooms[issue.Key(room)]) == 0 {
+		t.Fatalf("无效目标不应新增订阅或改变原有绑定：%+v，%v", s, err)
 	}
 }
 

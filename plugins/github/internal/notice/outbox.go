@@ -47,6 +47,7 @@ type target struct {
 	key    string
 	state  checkpoint
 	dirty  bool
+	check  checkResult
 }
 
 type batch struct {
@@ -58,9 +59,10 @@ type part struct {
 	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
 	Text    string `json:"text"`
+	Tag     string `json:"tag,omitempty"`
+	Index   int    `json:"index,omitempty"`
+	Total   int    `json:"total,omitempty"`
 }
-
-func noticeKey(v issue.Notice) string { return issue.Key(v.Room) + "|" + v.Repo }
 
 func enabled(v issue.Notice, kind string) bool {
 	if kind == issue.OnDigest {
@@ -196,7 +198,7 @@ func (n *Notice) live(ctx context.Context, t target) (issue.Notice, error) {
 	}
 	if slices.Contains(set.Repos, t.notice.Repo) {
 		for _, v := range set.Notices {
-			if v.Room == t.notice.Room && v.Repo == t.notice.Repo {
+			if v.Room == t.notice.Room && v.Repo == t.notice.Repo && v.ID == t.notice.ID {
 				return v, nil
 			}
 		}
@@ -204,7 +206,7 @@ func (n *Notice) live(ctx context.Context, t target) (issue.Notice, error) {
 	return issue.Notice{}, nil
 }
 
-func (n *Notice) flush(ctx context.Context, t target, blocked map[string]bool) error {
+func (n *Notice) flush(ctx context.Context, t target, blocked map[string]bool, history *historyRecord) error {
 	var errs []error
 	failed := map[bool]bool{} // 简报发送失败不挡住动态，反过来也一样。
 	for after := ""; ; {
@@ -215,7 +217,7 @@ func (n *Notice) flush(ctx context.Context, t target, blocked map[string]bool) e
 		for _, e := range list {
 			daily := e.Value.Parts[0].Kind == issue.OnDigest
 			if !failed[daily] {
-				if err := n.deliver(ctx, t, e.Key, e.Value, blocked); err != nil {
+				if err := n.deliver(ctx, t, e.Key, e.Value, blocked, history); err != nil {
 					errs = append(errs, err)
 					failed[daily] = true
 				}
@@ -227,7 +229,7 @@ func (n *Notice) flush(ctx context.Context, t target, blocked map[string]bool) e
 	}
 }
 
-func (n *Notice) deliver(ctx context.Context, t target, key string, b batch, blocked map[string]bool) error {
+func (n *Notice) deliver(ctx context.Context, t target, key string, b batch, blocked map[string]bool, history *historyRecord) error {
 	for {
 		v, err := n.live(ctx, t)
 		if err != nil {
@@ -254,7 +256,9 @@ func (n *Notice) deliver(ctx context.Context, t target, key string, b batch, blo
 			end = i + 1
 		}
 		if end > 0 {
-			if _, err := n.host.ChatSend(ctx, plugin.ChatSendParams{Room: v.Room, Text: text.String(), ChatStyle: plugin.ChatStyle{NoPreview: true}}); err != nil {
+			_, err := n.host.ChatSend(ctx, plugin.ChatSendParams{Room: v.Room, Text: text.String(), ChatStyle: plugin.ChatStyle{NoPreview: true}})
+			history.sent(n.Desk.Now(), b.Parts[:end], blocked, err)
+			if err != nil {
 				if len(b.Parts) != before {
 					err = errors.Join(err, outbox.Put(ctx, n.host, key, b))
 				}
@@ -314,6 +318,7 @@ func (n *Notice) forget(ctx context.Context, active map[string]bool) error {
 const messageLimit = 3900
 
 func appendParts(parts []part, title, kind, version, text string) []part {
+	first := len(parts)
 	limit := messageLimit - 2 - utf8.RuneCountInString(title)
 	for text != "" {
 		end, count := len(text), 0
@@ -331,6 +336,11 @@ func appendParts(parts []part, title, kind, version, text string) []part {
 		}
 		parts = append(parts, part{Kind: kind, Version: version, Text: text[:end]})
 		text = text[end:]
+	}
+	if total := len(parts) - first; total > 1 {
+		for i := range total {
+			parts[first+i].Index, parts[first+i].Total = i+1, total
+		}
 	}
 	return parts
 }
