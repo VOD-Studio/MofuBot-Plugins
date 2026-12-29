@@ -13,6 +13,7 @@ import (
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/gh"
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/subscription"
 )
 
 const (
@@ -31,6 +32,7 @@ type Notice struct {
 	mu       sync.Mutex
 	arranged bool
 	checking sync.Mutex
+	manual   sync.Map // 正在手动投递的订阅键
 }
 
 // Init 在插件启动时调用。
@@ -59,14 +61,15 @@ func (n *Notice) Check(ctx context.Context) error {
 		return err
 	}
 	active := map[string]bool{}
+	activeHistory := map[string]bool{}
 	repos := map[string][]target{}
 	var errs []error
 	for _, v := range set.Notices {
 		if !slices.Contains(set.Repos, v.Repo) {
 			continue
 		}
-		key := noticeKey(v)
-		active[key] = true
+		key := subscription.Key(v)
+		active[key], activeHistory[historyKey(v)] = true, true
 		t, err := n.load(ctx, key, v)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s：%w", v.Repo, err))
@@ -85,12 +88,10 @@ func (n *Notice) Check(ctx context.Context) error {
 		if !limited {
 			err := n.news(ctx, repo, list, blocked)
 			limited = errors.Is(err, gh.ErrLimit)
-			if !limited {
-				dailyErr := n.daily(ctx, repo, list)
-				blocked[issue.OnDigest] = accessLost(dailyErr)
-				limited = errors.Is(dailyErr, gh.ErrLimit)
-				err = errors.Join(err, dailyErr)
-			}
+			dailyErr := n.daily(ctx, repo, list, limited)
+			blocked[issue.OnDigest] = accessLost(dailyErr)
+			limited = limited || errors.Is(dailyErr, gh.ErrLimit)
+			err = errors.Join(err, dailyErr)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s：%w", repo, err))
 			}
@@ -103,13 +104,25 @@ func (n *Notice) Check(ctx context.Context) error {
 				errs = append(errs, err)
 			}
 		}
+		checked := n.Desk.Now()
 		for _, t := range list {
-			if err := n.flush(ctx, t, blocked); err != nil {
+			var history historyRecord
+			if t.check.attempted {
+				history.Checked, history.CheckFailure = checked, t.check.failure
+				if history.CheckFailure == "" && t.check.skipped {
+					history.CheckFailure = "limit"
+				}
+			}
+			if err := n.flush(ctx, t, blocked, &history); err != nil {
 				errs = append(errs, fmt.Errorf("%s → %s：%w", repo, t.notice.Name, err))
+			}
+			// 记录不可写不影响已发送片段的出站确认，也不阻止其他订阅投递。
+			if err := n.saveHistory(ctx, t.notice, history); err != nil {
+				errs = append(errs, fmt.Errorf("%s → %s：保存通知记录：%w", repo, t.notice.Name, err))
 			}
 		}
 	}
-	return errors.Join(append(errs, n.forget(ctx, active))...)
+	return errors.Join(append(errs, n.forget(ctx, active), n.forgetHistory(ctx, activeHistory))...)
 }
 
 var actionsDenied = plugin.Collection[bool]{Name: "notice_actions_denied", Scope: plugin.PerPlugin}

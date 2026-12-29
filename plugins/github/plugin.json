@@ -1,131 +1,123 @@
 {
-  "id": "github",
-  "name": "GitHub",
-  "version": "1.3.1",
-  "min_mofubot": "0.2.35",
-  "channels": [
-    "telegram"
-  ],
-  "requires": [
-    "storage/1",
-    "ui.tree/1",
-    "chat/1"
-  ],
-  "description": "Turn what people report in a chat into GitHub issues, with the repository's templates, pictures and videos, search and follow them, get repository news in the chat, and answer questions from the docs with sources. Masks private details and posts only after an admin confirms.",
-  "locales": {
-    "zh": {
-      "name": "GitHub",
-      "description": "把群里的反馈整理成 GitHub issue，在群里查看、回复，有进展时告诉反馈的人，还能通知新版本、新 issue、新 PR 和检查失败，并从文档里找答案。套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
-    },
-    "ja": {
-      "name": "GitHub",
-      "description": "グループの報告を GitHub の issue にまとめ、検索や返信、進展やリリースなどの通知、文書からの回答もできます。テンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
-    }
-  },
-  "icon": "doc",
-  "author": "MofuBot",
-  "network": [
-    "api.github.com",
-    "uploads.github.com",
-    "raw.githubusercontent.com"
-  ],
-  "protocol": 1,
-  "permissions": [
-    {
-      "id": "storage",
-      "reason": "Keeps drafts, settings and a copy of the repository docs.",
-      "locales": {
-        "zh": "保存草稿、设置和读过的仓库文档。",
-        "ja": "下書き、設定、読み込んだ文書を保存します。"
-      }
-    },
-    {
-      "id": "chat.read",
-      "reason": "Reads the message someone replies to with /issue or /docs, the related messages around it, and replies to its own questions.",
-      "locales": {
-        "zh": "读取有人用 /issue 或 /docs 回复的消息和前后有关的消息，以及对它提问的回答。",
-        "ja": "/issue や /docs と返信されたメッセージとその前後の関連する発言、質問への返事を読みます。"
-      }
-    },
-    {
-      "id": "chat.send",
-      "reason": "Asks for missing details and consent, and posts issue links and the repository news you turn on.",
-      "locales": {
-        "zh": "询问缺少的信息和是否同意公开，并发送 issue 的链接和你打开的仓库通知。",
-        "ja": "足りない情報や公開の同意を尋ね、issue のリンクと、有効にしたリポジトリの通知を送ります。"
-      }
-    },
-    {
-      "id": "models",
-      "optional": true,
-      "reason": "Picks the template and fills it in from the messages. Answers questions from the docs. Without it, the original words are used, and /docs only lists related sections.",
-      "locales": {
-        "zh": "从消息里选模板、填栏目。根据文档回答问题。不给时直接用原话，/docs 只列出有关的几处。",
-        "ja": "発言からテンプレートを選んで記入します。文書をもとに質問に答えます。許可しない場合は元の発言をそのまま使い、/docs は関連する箇所だけを示します。"
-      }
-    },
-    {
-      "id": "schedule",
-      "optional": true,
-      "reason": "Checks posted issues every 10 minutes for replies, and repositories every 5 minutes for news.",
-      "locales": {
-        "zh": "每 10 分钟看一遍提交过的 issue 有没有进展，每 5 分钟看一遍仓库有没有新动态。",
-        "ja": "投稿した issue の進展を 10 分ごと、リポジトリの新しい動きを 5 分ごとに確認します。"
-      }
-    }
-  ],
-  "command": [
-    "./plugin"
-  ],
-  "config": [
-    {
-      "key": "token",
-      "label": "GitHub token",
-      "type": "secret",
-      "help": "Creates issues and uploads pictures as the account that owns it. Use a classic token with public_repo (repo for private repositories), or a fine-grained token with read and write access to Issues and Contents of the repositories. A bot account is best.",
-      "note": "Issues are posted under this account.",
-      "locales": {
-        "zh": {
-          "label": "GitHub 令牌",
-          "help": "用这个账号新建 issue 和上传图片。可以用经典令牌，勾选 public_repo（私有仓库勾 repo）；也可以用细粒度令牌，给要用的仓库开 Issues 和 Contents 的读写。最好用专门的机器人账号。",
-          "note": "issue 会以这个账号的名义发出。"
-        },
-        "ja": {
-          "label": "GitHub のトークン",
-          "help": "このアカウントで issue を作り、画像を送ります。classic トークンなら public_repo（非公開リポジトリは repo）、fine-grained トークンなら対象リポジトリの Issues と Contents の読み書きを付けます。専用のボットアカウントがおすすめです。",
-          "note": "issue はこのアカウントの名前で投稿されます。"
-        }
-      }
-    },
-    {
-      "key": "timezone",
-      "label": "Time zone",
-      "type": "text",
-      "help": "Used for times such as /issue 14:00-14:30 and the daily digest. Use an IANA name such as Asia/Shanghai.",
-      "locales": {
-        "zh": {
-          "label": "时区",
-          "help": "/issue 14:00-14:30 里的时间和每天的简报按它算。填写 IANA 时区名称，例如 Asia/Shanghai。"
-        },
-        "ja": {
-          "label": "タイムゾーン",
-          "help": "/issue 14:00-14:30 のような時刻と毎日のまとめに使います。Asia/Shanghai のような IANA の名前を書きます。"
-        }
-      },
-      "default": "Asia/Shanghai"
-    }
-  ],
-  "ui": [
-    {
-      "id": "github",
-      "at": "app",
-      "audience": "admin",
-      "title": "GitHub",
-      "locales": {
-        "zh": "GitHub",
-        "ja": "GitHub"
-      },
-      "icon": "doc"
-    }
-  ]
+	"id": "github",
+	"name": "GitHub",
+	"version": "1.4.0",
+	"min_mofubot": "0.2.35",
+	"channels": ["telegram"],
+	"requires": ["storage/1", "ui.tree/1", "chat/1"],
+	"description": "Turn what people report in a chat into GitHub issues, with the repository's templates, pictures and videos, search and follow them, get repository news in the chat, and answer questions from the docs with sources. Masks private details and posts only after an admin confirms.",
+	"locales": {
+		"zh": {
+			"name": "GitHub",
+			"description": "把群里的反馈整理成 GitHub issue，在群里查看、回复，有进展时告诉反馈的人，还能通知新版本、新 issue、新 PR 和检查失败，并从文档里找答案。套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
+		},
+		"ja": {
+			"name": "GitHub",
+			"description": "グループの報告を GitHub の issue にまとめ、検索や返信、進展やリリースなどの通知、文書からの回答もできます。テンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
+		}
+	},
+	"icon": "doc",
+	"author": "MofuBot",
+	"network": [
+		"api.github.com",
+		"uploads.github.com",
+		"raw.githubusercontent.com"
+	],
+	"protocol": 1,
+	"permissions": [
+		{
+			"id": "storage",
+			"reason": "Keeps drafts, settings, repository docs and the last 20 delivery results per subscription.",
+			"locales": {
+				"zh": "保存草稿、设置、读过的仓库文档和每条订阅最近 20 次的发送结果。",
+				"ja": "下書き、設定、読み込んだ文書、購読ごとの直近 20 件の送信結果を保存します。"
+			}
+		},
+		{
+			"id": "chat.read",
+			"reason": "Reads the message someone replies to with /issue or /docs, the related messages around it, and replies to its own questions.",
+			"locales": {
+				"zh": "读取有人用 /issue 或 /docs 回复的消息和前后有关的消息，以及对它提问的回答。",
+				"ja": "/issue や /docs と返信されたメッセージとその前後の関連する発言、質問への返事を読みます。"
+			}
+		},
+		{
+			"id": "chat.send",
+			"reason": "Asks for missing details and consent, sends issue links and subscribed news, and sends tests or release notes again when you confirm.",
+			"locales": {
+				"zh": "询问缺少的信息和公开意愿，发送 issue 链接和订阅的通知。经你确认后发送测试通知或补发更新日志。",
+				"ja": "不足情報や公開の同意を尋ね、issue のリンクと購読中の通知を送ります。確認後にテスト送信や更新情報の再送も行います。"
+			}
+		},
+		{
+			"id": "models",
+			"optional": true,
+			"reason": "Picks the template and fills it in from the messages. Answers questions from the docs. Without it, the original words are used, and /docs only lists related sections.",
+			"locales": {
+				"zh": "从消息里选模板、填栏目。根据文档回答问题。不给时直接用原话，/docs 只列出有关的几处。",
+				"ja": "発言からテンプレートを選んで記入します。文書をもとに質問に答えます。許可しない場合は元の発言をそのまま使い、/docs は関連する箇所だけを示します。"
+			}
+		},
+		{
+			"id": "schedule",
+			"optional": true,
+			"reason": "Checks posted issues every 10 minutes for replies, and repositories every 5 minutes for news.",
+			"locales": {
+				"zh": "每 10 分钟看一遍提交过的 issue 有没有进展，每 5 分钟看一遍仓库有没有新动态。",
+				"ja": "投稿した issue の進展を 10 分ごと、リポジトリの新しい動きを 5 分ごとに確認します。"
+			}
+		}
+	],
+	"command": ["./plugin"],
+	"config": [
+		{
+			"key": "token",
+			"label": "GitHub token",
+			"type": "secret",
+			"help": "Creates issues and uploads pictures as the account that owns it. Use a classic token with public_repo (repo for private repositories), or a fine-grained token with read and write access to Issues and Contents of the repositories. A bot account is best.",
+			"note": "Issues are posted under this account.",
+			"locales": {
+				"zh": {
+					"label": "GitHub 令牌",
+					"help": "用这个账号新建 issue 和上传图片。可以用经典令牌，勾选 public_repo（私有仓库勾 repo）；也可以用细粒度令牌，给要用的仓库开 Issues 和 Contents 的读写。最好用专门的机器人账号。",
+					"note": "issue 会以这个账号的名义发出。"
+				},
+				"ja": {
+					"label": "GitHub のトークン",
+					"help": "このアカウントで issue を作り、画像を送ります。classic トークンなら public_repo（非公開リポジトリは repo）、fine-grained トークンなら対象リポジトリの Issues と Contents の読み書きを付けます。専用のボットアカウントがおすすめです。",
+					"note": "issue はこのアカウントの名前で投稿されます。"
+				}
+			}
+		},
+		{
+			"key": "timezone",
+			"label": "Time zone",
+			"type": "text",
+			"help": "Used for times such as /issue 14:00-14:30 and the daily digest. Use an IANA name such as Asia/Shanghai.",
+			"locales": {
+				"zh": {
+					"label": "时区",
+					"help": "/issue 14:00-14:30 里的时间和每天的简报按它算。填写 IANA 时区名称，例如 Asia/Shanghai。"
+				},
+				"ja": {
+					"label": "タイムゾーン",
+					"help": "/issue 14:00-14:30 のような時刻と毎日のまとめに使います。Asia/Shanghai のような IANA の名前を書きます。"
+				}
+			},
+			"default": "Asia/Shanghai"
+		}
+	],
+	"ui": [
+		{
+			"id": "github",
+			"at": "app",
+			"audience": "admin",
+			"title": "GitHub",
+			"locales": {
+				"zh": "GitHub",
+				"ja": "GitHub"
+			},
+			"icon": "doc"
+		}
+	]
 }

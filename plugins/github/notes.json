@@ -1,36 +1,47 @@
 {
-  "1.3.1": {
-    "min_mofubot": "0.2.35",
-    "en": "Declares Telegram-only channel support so commands and switches stay out of website and other chats on MofuBot 0.2.36+.",
-    "zh": "声明仅适用于 Telegram 渠道，在 MofuBot 0.2.36+ 中不再出现在网站与其他平台的命令和渠道设置里。",
-    "ja": "Telegram チャンネル専用であることを明示し、MofuBot 0.2.36 以降ではサイトや他プラットフォームのコマンドや設定に表示されないようにしました。",
-    "details": [
-      "在插件清单中声明 `channels: [\"telegram\"]`，在 MofuBot 0.2.36+ 的渠道设置、命令、工具与消息钩子中自动实现渠道隔离。",
-      "升级所依赖的 MofuBot 插件 SDK 至 v0.2.36，仍兼容 MofuBot 0.2.35。"
-    ]
-  },
-  "1.3.0": {
-    "min_mofubot": "0.2.35",
-    "en": "/docs answers questions from the repository's README, docs, wiki and release notes, and names its sources. You can also just ask the bot. If the docs don't say, it tells you so.",
-    "zh": "新增 /docs，从仓库的 README、文档、Wiki 和发布说明里找答案并注明出处，也可以直接问机器人。文档里没有写的会直说。",
-    "ja": "/docs で README、文書、Wiki、リリースノートから出典付きで答えます。ボットに直接聞いても構いません。書かれていないときはそう伝えます。"
-  },
-  "1.2.0": {
-    "min_mofubot": "0.2.35",
-    "en": "Repository news in any chat: releases, new issues and pull requests, checks failing or recovering, and an optional daily digest. Turn each on per chat in the admin panel.",
-    "zh": "新增仓库通知：新版本、新 issue、新 PR、检查失败和恢复，还可以每天发一份简报。在后台按群分别打开。",
-    "ja": "リポジトリの通知を追加：リリース、新しい issue と PR、CI の失敗と復旧、毎日のまとめ。管理画面でグループごとに選べます。"
-  },
-  "1.1.0": {
-    "min_mofubot": "0.2.35",
-    "en": "/issues lists, searches and opens issues in the chat, where admins can comment, close and reopen. People hear back when their issue gets a reply, is closed, or ships in a release.",
-    "zh": "新增 /issues，在群里查看、搜索 issue，群管理员可以评论、关闭和重新打开。有人回复、解决或新版发布时，会告诉反馈的人。",
-    "ja": "/issues で issue を一覧、検索、表示できます。グループの管理者はコメント、クローズ、再オープンも可能です。返信、解決、リリースのときは報告した人に知らせます。"
-  },
-  "1.0.0": {
-    "min_mofubot": "0.2.35",
-    "en": "Reply to a message with /issue to draft a GitHub issue from it, with pictures and videos. Check and post it from the admin panel.",
-    "zh": "回复一条消息发 /issue，就能把它连同图片和视频整理成 GitHub issue，在后台确认后提交。",
-    "ja": "メッセージに /issue と返信すると、画像や動画と一緒に GitHub の issue の下書きになります。管理画面で確認して送信します。"
-  }
+	"1.4.0": {
+		"min_mofubot": "0.2.35",
+		"en": "Subscribe while linking a repository to a Telegram group or topic. Preview release notes, send a test, resend the latest stable or pre-release, and check delivery history.",
+		"zh": "绑定仓库时就能给 Telegram 群或话题订阅动态。支持预览更新日志、发送测试通知、补发最新正式版或测试版，并查看通知记录。",
+		"ja": "Telegram グループやトピックの連携時に通知を購読できます。更新情報のプレビュー、テスト送信、最新の正式版・テスト版の再送、通知履歴の確認に対応しました。",
+		"details": [
+			"在「仓库和群」选择目标群或话题，勾选要追加的通知。原有订阅和默认仓库不变，不勾选就只绑定仓库。",
+			"分别预览最新正式版和测试版的实际发送内容。打开订阅可发一条测试消息，或确认后补发预览中的版本，不改变自动推送进度。",
+			"每条订阅单独显示上次检查时间、上次推送版本和最近 20 次发送结果。检查失败、发送失败与只发出部分内容会分别标明。"
+		]
+	},
+	"1.3.1": {
+		"min_mofubot": "0.2.35",
+		"en": "Declares Telegram-only channel support so commands and switches stay out of website and other chats on MofuBot 0.2.36+.",
+		"zh": "声明仅适用于 Telegram 渠道，在 MofuBot 0.2.36+ 中不再出现在网站与其他平台的命令和渠道设置里。",
+		"ja": "Telegram チャンネル専用であることを明示し、MofuBot 0.2.36 以降ではサイトや他プラットフォームのコマンドや設定に表示されないようにしました。",
+		"details": [
+			"在插件清单中声明 `channels: [\"telegram\"]`，在 MofuBot 0.2.36+ 的渠道设置、命令、工具与消息钩子中自动实现渠道隔离。",
+			"升级所依赖的 MofuBot 插件 SDK 至 v0.2.36，仍兼容 MofuBot 0.2.35。"
+		]
+	},
+	"1.3.0": {
+		"min_mofubot": "0.2.35",
+		"en": "/docs answers questions from the repository's README, docs, wiki and release notes, and names its sources. You can also just ask the bot. If the docs don't say, it tells you so.",
+		"zh": "新增 /docs，从仓库的 README、文档、Wiki 和发布说明里找答案并注明出处，也可以直接问机器人。文档里没有写的会直说。",
+		"ja": "/docs で README、文書、Wiki、リリースノートから出典付きで答えます。ボットに直接聞いても構いません。書かれていないときはそう伝えます。"
+	},
+	"1.2.0": {
+		"min_mofubot": "0.2.35",
+		"en": "Repository news in any chat: releases, new issues and pull requests, checks failing or recovering, and an optional daily digest. Turn each on per chat in the admin panel.",
+		"zh": "新增仓库通知：新版本、新 issue、新 PR、检查失败和恢复，还可以每天发一份简报。在后台按群分别打开。",
+		"ja": "リポジトリの通知を追加：リリース、新しい issue と PR、CI の失敗と復旧、毎日のまとめ。管理画面でグループごとに選べます。"
+	},
+	"1.1.0": {
+		"min_mofubot": "0.2.35",
+		"en": "/issues lists, searches and opens issues in the chat, where admins can comment, close and reopen. People hear back when their issue gets a reply, is closed, or ships in a release.",
+		"zh": "新增 /issues，在群里查看、搜索 issue，群管理员可以评论、关闭和重新打开。有人回复、解决或新版发布时，会告诉反馈的人。",
+		"ja": "/issues で issue を一覧、検索、表示できます。グループの管理者はコメント、クローズ、再オープンも可能です。返信、解決、リリースのときは報告した人に知らせます。"
+	},
+	"1.0.0": {
+		"min_mofubot": "0.2.35",
+		"en": "Reply to a message with /issue to draft a GitHub issue from it, with pictures and videos. Check and post it from the admin panel.",
+		"zh": "回复一条消息发 /issue，就能把它连同图片和视频整理成 GitHub issue，在后台确认后提交。",
+		"ja": "メッセージに /issue と返信すると、画像や動画と一緒に GitHub の issue の下書きになります。管理画面で確認して送信します。"
+	}
 }

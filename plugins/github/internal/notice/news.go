@@ -39,6 +39,7 @@ func (n *Notice) news(ctx context.Context, repo string, list []target, blocked m
 	var origins map[int]plugin.RoomRef
 	var limited bool
 	record := func(err error, kinds ...string) {
+		noteChecks(list, err, false, kinds...)
 		if err == nil {
 			return
 		}
@@ -64,6 +65,7 @@ func (n *Notice) news(ctx context.Context, repo string, list []target, blocked m
 			if _, ok := earliest(list, issue.OnIssue); ok {
 				origins, err = n.receipts(ctx, repo, issues)
 				if err != nil {
+					noteChecks(list, err, false, issue.OnIssue)
 					errs = append(errs, err)
 					issues = nil // 没有核实回执，下次再整理这一类。
 				}
@@ -81,11 +83,20 @@ func (n *Notice) news(ctx context.Context, repo string, list []target, blocked m
 		} else {
 			releases = nil
 		}
+	} else if limited {
+		noteChecks(list, nil, true, issue.OnRelease, issue.OnPrerelease)
 	}
-	if since, ok := earliest(list, issue.OnFailure); ok && !limited {
-		var err error
-		runs, err = n.runs(ctx, repo, since)
-		record(err, issue.OnFailure)
+	if since, ok := earliest(list, issue.OnFailure); ok {
+		if limited {
+			noteChecks(list, nil, true, issue.OnFailure)
+		} else {
+			var err, storeErr error
+			runs, err, storeErr = n.runs(ctx, repo, since)
+			record(err, issue.OnFailure)
+			if storeErr != nil {
+				errs = append(errs, storeErr)
+			}
+		}
 	}
 	for i := range list {
 		next := list[i]
@@ -103,7 +114,7 @@ func (n *Notice) news(ctx context.Context, repo string, list []target, blocked m
 	return errors.Join(errs...)
 }
 
-func (n *Notice) runs(ctx context.Context, repo string, since time.Time) ([]gh.Run, error) {
+func (n *Notice) runs(ctx context.Context, repo string, since time.Time) ([]gh.Run, error, error) {
 	info, err := n.Desk.GitHub.Repo(ctx, repo)
 	var runs []gh.Run
 	if err == nil {
@@ -125,13 +136,13 @@ func (n *Notice) runs(ctx context.Context, repo string, since time.Time) ([]gh.R
 		} else {
 			err = fmt.Errorf("读取 GitHub Actions：%w", err)
 		}
-		return nil, errors.Join(err, storeErr)
+		return nil, err, storeErr
 	}
 	runs = slices.DeleteFunc(runs, func(r gh.Run) bool { return !r.Updated.After(since) })
 	// GitHub 按开始时间排列，但要按结束时间更新失败/恢复的状态。
 	slices.Reverse(runs)
 	slices.SortStableFunc(runs, func(a, b gh.Run) int { return a.Updated.Compare(b.Updated) })
-	return runs, storeErr
+	return runs, nil, storeErr
 }
 
 func (n *Notice) receipts(ctx context.Context, repo string, list []gh.Issue) (map[int]plugin.RoomRef, error) {
@@ -167,8 +178,7 @@ func (n *Notice) receipts(ctx context.Context, repo string, list []gh.Issue) (ma
 // 面向用户的发行说明不包括折叠的提交记录和校验清单。
 var releaseDetails = regexp.MustCompile(`(?is)<details\b[^>]*>.*?(?:</details>|\z)`)
 
-func releaseText(repo string, r gh.Release) string {
-	tag, link := r.ForChat(repo)
+func releaseNotes(r gh.Release, tag, link string) string {
 	title := "正式版更新日志："
 	if r.Prerelease {
 		title = "测试版更新日志："
@@ -202,7 +212,12 @@ func (t *target) news(releases []gh.Release, issues, pulls []gh.Issue, runs []gh
 			t.advance(kind, r.Published)
 			count++
 			if count <= 3 {
-				add(kind, releaseText(t.notice.Repo, r))
+				first := len(parts)
+				tag, link := r.ForChat(t.notice.Repo)
+				add(kind, releaseNotes(r, tag, link))
+				for i := first; i < len(parts); i++ {
+					parts[i].Tag = tag
+				}
 			}
 		}
 		if count > 3 {

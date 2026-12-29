@@ -39,6 +39,9 @@ func (b *Board) Handler() plugin.UIHandler {
 
 func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	l := lang(r.Lang)
+	if r.Viewer.Audience != plugin.ForAdmin {
+		return ui.View{}, plugin.ErrRefused
+	}
 	v := ui.View{Nav: []ui.NavItem{
 		{Label: l.t("草稿", "Drafts", "下書き"), To: "/", Icon: "list"},
 		{Label: l.t("通知", "Notices", "通知"), To: "/notices", Icon: "bell"},
@@ -50,6 +53,8 @@ func (b *Board) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	switch {
 	case parts[0] == "settings":
 		v.Children, err = b.settings(ctx, l)
+	case parts[0] == "notices" && r.Route.Path == "/notices/detail":
+		v.Children, err = b.noticeDetail(ctx, l, r.Param("key", ""))
 	case parts[0] == "notices":
 		v.Children, err = b.notices(ctx, l)
 	case parts[0] == "docs":
@@ -535,6 +540,9 @@ func (b *Board) media(ctx context.Context, l lang, id, name string) (ui.Nodes, e
 
 func (b *Board) act(ctx context.Context, r plugin.UIRequest) (ui.Reply, error) {
 	l := lang(r.Lang)
+	if r.Viewer.Audience != plugin.ForAdmin {
+		return ui.Reply{}, plugin.ErrRefused
+	}
 	id, _ := r.Args["id"].(string)
 	done := func(zh, en, ja string) (ui.Reply, error) {
 		return ui.Reply{Toast: &ui.Toast{Text: l.t(zh, en, ja), Tone: ui.Mint}, Reload: true}, nil
@@ -678,16 +686,16 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 	out := ui.Nodes{ui.Heading{Level: 2, Text: l.t("仓库", "Repositories", "リポジトリ")}}
 	if b.Desk.GitHub.Token == "" {
 		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: l.t(
-			"还没有填 GitHub 令牌。现在只能整理公开仓库的草稿，不能提交。到这个插件的“设置”里填写。",
-			"No GitHub token yet. Drafts for public repositories work, but nothing can be posted. Add a token in this plugin's settings.",
-			"GitHub のトークンが未設定です。公開リポジトリの下書きは作れますが、送信はできません。このプラグインの設定で入力してください。")}}})
+			"不填令牌也能订阅公开仓库、整理草稿。要提交 issue 或读取私有仓库，请在插件设置里填写 GitHub 令牌。",
+			"Subscribe to public repositories and draft issues without a token. To post issues or read private repositories, add a GitHub token in the plugin settings.",
+			"トークンなしでも公開リポジトリの購読と下書きができます。issue の投稿や非公開リポジトリの読み取りには GitHub トークンを設定してください。")}}})
 	}
 	rows := make([]ui.ListItem, 0, len(set.Repos))
 	for _, repo := range set.Repos {
 		row := ui.ListItem{Key: repo, Title: repo, Menu: []ui.MenuItem{
 			{Label: l.t("在 GitHub 上看", "View on GitHub", "GitHub で見る"), Icon: "external", Action: ui.Action{Href: "https://github.com/" + repo}},
 			{Label: l.t("移除", "Remove", "外す"), Danger: true, Action: ui.Action{Do: "remove", Args: map[string]any{"repo": repo}, Confirm: &ui.Confirm{
-				Title: fmt.Sprintf(l.t("移除 %s？", "Remove %s?", "%s を外しますか？"), repo), Text: l.t("用它的群会不能再用 /issue，已经整理的草稿留着。", "Chats that use it can no longer use /issue. Existing drafts stay.", "使っているグループでは /issue が使えなくなります。今ある下書きは残ります。"), Label: l.t("移除", "Remove", "外す"), Danger: true,
+				Title: fmt.Sprintf(l.t("移除 %s？", "Remove %s?", "%s を外しますか？"), repo), Text: l.t("这个仓库的通知会停止，群里不能再用它提交 /issue。已有草稿保留。", "Subscriptions to this repository will stop and chats will lose /issue access. Existing drafts stay.", "このリポジトリの通知を停止し、グループからの /issue を解除します。下書きは残ります。"), Label: l.t("移除", "Remove", "外す"), Danger: true,
 			}}},
 		}}
 		row.Text, row.Trail = b.check(l, repo)
@@ -699,12 +707,8 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 		ui.Form{ID: "add-" + strconv.Itoa(len(set.Repos)), Submit: &ui.Action{Do: "add"}, Children: ui.Nodes{
 			ui.Field{Key: "repo", Kind: "text", Label: l.t("加一个仓库", "Add a repository", "リポジトリを追加"), Placeholder: "owner/name"},
 			ui.Button{ID: "add", Label: l.t("检查并添加", "Check and add", "確認して追加"), Action: ui.Action{Do: "add", Form: "add-" + strconv.Itoa(len(set.Repos))}},
-		}},
-		ui.Heading{Level: 2, Text: l.t("群", "Chats", "グループ")},
-		ui.Text{Style: "note", Text: l.t("选了仓库的群才能用 /issue。选了几个时，默认用最上面的，也可以写 /issue 仓库名。", "Only chats with a repository can use /issue. With several, the first is the default, or write /issue and the repository name.", "リポジトリを選んだグループだけが /issue を使えます。複数あるときは一番上が既定で、/issue のあとにリポジトリ名も書けます。")})
-
-	rooms, err := b.Desk.Rooms(ctx)
-	rooms = slices.DeleteFunc(rooms, func(r plugin.ChatRoom) bool { return r.Direct })
+		}})
+	rooms, err := b.destinations(ctx, true)
 	fields := ui.Nodes{}
 	switch {
 	case err != nil:
@@ -712,15 +716,23 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 	case len(rooms) == 0:
 		fields = append(fields, ui.Text{Tone: ui.Muted, Text: l.t("机器人还没有加进任何群。先在“接入”里连上 Telegram，再把机器人拉进群。", "The bot isn't in any chat yet. Connect Telegram, then add the bot to a group.", "ボットはまだどのグループにもいません。Telegram をつないで、ボットをグループに入れてください。")})
 	case len(set.Repos) > 0:
-		var options []ui.Option
-		for _, repo := range set.Repos {
-			options = append(options, ui.Option{Value: repo, Label: repo})
-		}
+		out = append(out, ui.Heading{Level: 2, Text: l.t("绑定群和通知", "Link a chat and choose notices", "グループの連携と通知")},
+			l.noticeForm(set.Repos, rooms, true, nil), ui.Stack{ID: "release-preview", Children: ui.Nodes{}})
+		options := repoOptions(set.Repos)
 		for _, room := range rooms {
-			chosen := slices.Clone(set.Rooms[issue.Key(room.RoomRef)])
-			fields = append(fields, ui.Field{Key: "room:" + issue.Key(room.RoomRef), Kind: "multi", Label: room.Name, Help: room.Platform, Options: options, Value: chosen})
+			key := issue.Key(room.RoomRef)
+			if len(set.Rooms[key]) == 0 {
+				continue
+			}
+			fields = append(fields, ui.Field{Key: "room:" + key, Kind: "multi", Label: l.destination(room), Help: key, Options: options, Value: set.Rooms[key]})
+		}
+		if len(fields) > 0 {
+			out = append(out, ui.Heading{Level: 2, Text: l.t("已绑定的群", "Linked chats", "連携済みのグループ")},
+				ui.Text{Style: "note", Text: l.t("第一个仓库是 /issue 的默认仓库。取消勾选可解除绑定，不会停止通知。", "The first repository is the default for /issue. Deselecting it unlinks the chat without stopping notices.", "最初のリポジトリが /issue の既定です。選択を外すと連携を解除します。通知は停止しません。")},
+				ui.Button{ID: "subscriptions", Look: "quiet", Label: l.t("管理通知", "Manage notices", "通知を管理"), Action: ui.Action{To: "/notices"}})
 		}
 	}
+	fields = append(fields, ui.Heading{Level: 2, Text: l.t("反馈设置", "Issue settings", "フィードバック設定")})
 	who := set.Who
 	if who == "" {
 		who = issue.Everyone
@@ -853,10 +865,10 @@ func (b *Board) actSettings(ctx context.Context, l lang, r plugin.UIRequest) (ui
 				if !ok {
 					continue
 				}
-				chosen := many(raw)
+				// 多选框按已绑定的顺序回传。调整别的选项不应改变 /issue 的默认仓库。
 				var repos []string
-				for _, repo := range s.Repos {
-					if slices.Contains(chosen, repo) {
+				for _, repo := range many(raw) {
+					if slices.Contains(s.Repos, repo) && !slices.Contains(repos, repo) {
 						repos = append(repos, repo)
 					}
 				}

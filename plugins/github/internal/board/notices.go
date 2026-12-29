@@ -5,15 +5,17 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/VOD-Studio/mofubot/sdk/plugin"
 	"github.com/VOD-Studio/mofubot/sdk/plugin/ui"
 
 	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/issue"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/notice"
+	"github.com/VOD-Studio/mofubot-plugins/plugins/github/internal/subscription"
 )
 
 var kinds = []string{issue.OnRelease, issue.OnPrerelease, issue.OnIssue, issue.OnPull, issue.OnFailure}
@@ -28,156 +30,300 @@ func (l lang) event(kind string) string {
 		return l.t("新 issue", "New issues", "新しい issue")
 	case issue.OnPull:
 		return l.t("新 PR", "New pull requests", "新しい PR")
+	case issue.OnFailure:
+		return l.t("主分支的检查失败和恢复", "Default branch checks", "既定ブランチの CI の失敗と復旧")
+	case issue.OnDigest:
+		return l.t("每日简报", "Daily digest", "毎日のまとめ")
 	}
-	return l.t("主分支的检查失败和恢复", "Checks failing or recovering on the default branch", "既定ブランチの CI の失敗と復旧")
+	return l.t("仓库动态", "Repository events", "リポジトリの更新")
 }
 
 func (l lang) gone() string {
 	return l.t("这个仓库已经去掉了", "This repository was removed", "このリポジトリは削除されています")
 }
 
-// noticeID 用在列表和操作里。
-func noticeID(v issue.Notice) string { return issue.Key(v.Room) + "|" + v.Repo }
+func (b *Board) destinations(ctx context.Context, groupsOnly bool) ([]plugin.ChatRoom, error) {
+	rooms, err := b.Desk.Rooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return subscription.Targets(rooms, groupsOnly), nil
+}
+
+func (l lang) destination(r plugin.ChatRoom) string {
+	name := r.Name
+	if name == "" {
+		name = r.RoomID
+	}
+	if r.Direct {
+		return name + l.t("（私聊）", " (private)", "（個別）")
+	}
+	if id := subscription.Topic(r.RoomRef); id != "" {
+		name = strings.TrimSuffix(name, " · #"+id)
+		return name + l.t(" · 话题 #", " · Topic #", " · トピック #") + id
+	}
+	return name
+}
+
+func (l lang) noticeName(v issue.Notice) string {
+	return l.destination(plugin.ChatRoom{RoomRef: v.Room, Name: v.Name, Direct: v.Direct}) + " ← " + v.Repo
+}
+
+func detailPath(key string) string { return "/notices/detail?key=" + url.QueryEscape(key) }
+
+func (l lang) events(v issue.Notice) string {
+	what := make([]string, 0, len(v.On)+1)
+	for _, k := range v.On {
+		what = append(what, l.event(k))
+	}
+	if v.Digest >= 0 {
+		what = append(what, fmt.Sprintf(l.t("每天 %d 点的简报", "Digest at %d:00", "毎日 %d 時のまとめ"), v.Digest))
+	}
+	return strings.Join(what, l.t("、", ", ", "、"))
+}
 
 func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 	set, err := b.Desk.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := ui.Nodes{ui.Text{Style: "note", Text: l.t("每 5 分钟检查一次仓库。仅推送订阅后的动态，不补发历史版本。", "Repositories are checked every 5 minutes. Only events published after subscription are sent.", "5 分ごとに確認し、購読開始後の更新のみを通知します。")}}
-	if b.Notice.Arrange(ctx) != nil {
-		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: l.unscheduled()}}})
-	}
+	out := b.scheduleNote(ctx, l)
 	rows := make([]ui.ListItem, 0, len(set.Notices))
 	actions := map[string]bool{}
 	for _, v := range set.Notices {
-		var what []string
-		for _, k := range v.On {
-			what = append(what, l.event(k))
-			if k == issue.OnFailure {
-				denied, known := actions[v.Repo]
-				if !known {
-					denied, err = b.Notice.ActionsDenied(ctx, v.Repo)
-					if err != nil {
-						return nil, err
-					}
-					actions[v.Repo] = denied
+		key := subscription.Key(v)
+		row := ui.ListItem{Key: key, Title: l.noticeName(v), Text: l.events(v), Action: &ui.Action{To: detailPath(key)}}
+		if slices.Contains(v.On, issue.OnFailure) {
+			denied, known := actions[v.Repo]
+			if !known {
+				denied, err = b.Notice.ActionsDenied(ctx, v.Repo)
+				if err != nil {
+					return nil, err
 				}
-				if denied {
-					what = append(what, l.t("无法读取 GitHub Actions，请检查令牌的 Actions 读取权限", "Cannot read GitHub Actions. Check the token's Actions read access.", "GitHub Actions を読み取れません。トークンの Actions 読み取り権限を確認してください。"))
-				}
+				actions[v.Repo] = denied
+			}
+			if denied {
+				row.Text += l.t(" · 无法读取 GitHub Actions，请检查令牌的 Actions 读取权限", " · Cannot read GitHub Actions. Check the token's Actions read access.", " · GitHub Actions を読み取れません。トークンの Actions 読み取り権限を確認してください。")
 			}
 		}
-		if v.Digest >= 0 {
-			what = append(what, fmt.Sprintf(l.t("每天 %d 点的简报", "Digest at %d:00", "毎日 %d 時のまとめ"), v.Digest))
-		}
-		rows = append(rows, ui.ListItem{Key: noticeID(v), Title: v.Name + " ← " + v.Repo, Text: strings.Join(what, l.t("、", ", ", "、")), Menu: []ui.MenuItem{
-			{Label: l.t("不再发", "Stop", "やめる"), Danger: true, Action: ui.Action{Do: "unnotice", Args: map[string]any{"key": noticeID(v)}}},
-		}})
+		row.Menu = []ui.MenuItem{{Label: l.t("通知记录与补发", "History and resend", "通知履歴と再送"), Action: *row.Action}, l.stopNotice(v)}
+		rows = append(rows, row)
 	}
-	out = append(out, ui.List{ID: "notices", Items: rows, Empty: ui.Nodes{ui.Text{Tone: ui.Muted, Text: l.t("还没有通知。", "No notices yet.", "まだ通知はありません。")}}},
-		ui.Heading{Level: 3, Text: l.t("新增或更新订阅", "Add or update a subscription", "購読の追加・更新")})
-	rooms, err := b.Desk.Rooms(ctx)
+	out = append(out, ui.List{ID: "notices", Items: rows, Empty: ui.Nodes{ui.Text{Tone: ui.Muted, Text: l.t("还没有通知。", "No notices yet.", "まだ通知はありません。")}}})
+	rooms, err := b.destinations(ctx, false)
 	switch {
 	case err != nil:
-		return append(out, ui.Failed{Title: l.t("没有取到群", "Couldn't list the chats", "グループを取得できませんでした"), Text: l.fail(err)}), nil
+		return append(out, ui.Failed{Title: l.t("没有取到群", "Couldn't list the chats", "グループを取得できませんでした"), Text: l.failure(notice.Failure(err))}), nil
 	case len(rooms) == 0 || len(set.Repos) == 0:
 		return append(out, ui.Text{Tone: ui.Muted, Text: l.t("先接上仓库，并把机器人加进群。想发给自己，就先私聊机器人说句话。", "Connect a repository and add the bot to a chat first. To get notices yourself, send the bot a private message.", "先にリポジトリをつなぎ、ボットをグループに入れてください。自分に送るには、先にボットに個別メッセージを送ります。")}), nil
 	}
-	places, repos, events, hours := []ui.Option{}, []ui.Option{}, []ui.Option{}, []ui.Option{{Value: "-1", Label: l.t("不发", "Off", "送らない")}}
-	for _, r := range rooms {
-		name := r.Name
-		if r.Direct {
-			name += l.t("（私聊）", " (private)", "（個別）")
-		}
-		places = append(places, ui.Option{Value: issue.Key(r.RoomRef), Label: name})
+	return append(out, ui.Heading{Level: 2, Text: l.t("新增订阅", "New subscription", "購読を追加")}, l.noticeForm(set.Repos, rooms, false, nil)), nil
+}
+
+func (l lang) stopNotice(v issue.Notice) ui.MenuItem {
+	label := l.t("停止通知", "Stop notices", "通知を停止")
+	return ui.MenuItem{Label: label, Danger: true, Action: ui.Action{Do: "unnotice", Args: map[string]any{"key": subscription.Key(v), "stamp": subscription.Stamp(v)}, Confirm: &ui.Confirm{
+		Title: label + "？", Label: label, Danger: true, Text: l.noticeName(v),
+	}}}
+}
+
+func (b *Board) scheduleNote(ctx context.Context, l lang) ui.Nodes {
+	if b.Notice.Arrange(ctx) != nil {
+		return ui.Nodes{ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{ui.Text{Text: l.inactive()}}}}
 	}
-	for _, r := range set.Repos {
-		repos = append(repos, ui.Option{Value: r, Label: r})
+	return ui.Nodes{ui.Text{Style: "note", Text: l.t("每 5 分钟检查一次，只自动推送订阅后的动态。点开订阅可测试、补发和查看记录。", "Checks every 5 minutes, starting at subscription time. Open a subscription to test it, resend a release or see its history.", "5 分ごとに購読後の更新を確認します。購読を開くとテスト、再送、履歴の確認ができます。")}}
+}
+
+func (l lang) inactive() string {
+	return l.t("自动通知未运行。", "Automatic notices are inactive. ", "自動通知は停止中です。") + l.unscheduled()
+}
+
+func repoOptions(repos []string) []ui.Option {
+	options := make([]ui.Option, 0, len(repos))
+	for _, repo := range repos {
+		options = append(options, ui.Option{Value: repo, Label: repo})
 	}
+	return options
+}
+
+// 绑定只追加勾选的类别。调整已有订阅时才显示原有各项，避免开通 /issue 时误关简报。
+func (l lang) eventFields(bind bool, on []string, digest int) ui.Nodes {
+	options := make([]ui.Option, 0, len(kinds))
 	for _, k := range kinds {
-		events = append(events, ui.Option{Value: k, Label: l.event(k)})
+		options = append(options, ui.Option{Value: k, Label: l.event(k)})
 	}
+	field := ui.Field{
+		Key: "on", Kind: "multi", Label: l.t("自动通知", "Automatic notices", "自動通知"), Options: options, Value: on,
+		Help: l.t("版本通知包含版本号、更新日志和下载页面。正式版与测试版分别订阅，草稿不推送。", "Each release includes the version, notes and download page. Stable and pre-releases are separate. Drafts are excluded.", "バージョン、更新内容、ダウンロードページを通知します。正式版とテスト版は個別に選択でき、下書きは通知しません。"),
+	}
+	if bind {
+		field.Note = l.t("不选只绑定 /issue。勾选会追加通知，已订阅的内容不变。", "Leave empty to link /issue only. Selections add to existing notices.", "未選択なら /issue のみ連携します。既存の購読はそのままに、選択した通知を追加します。")
+		return ui.Nodes{field}
+	}
+	hours := []ui.Option{{Value: "-1", Label: l.t("不发", "Off", "送らない")}}
 	for h := range 24 {
 		hours = append(hours, ui.Option{Value: strconv.Itoa(h), Label: fmt.Sprintf("%02d:00", h)})
 	}
-	return append(out, ui.Form{ID: "notice", Submit: &ui.Action{Do: "notice"}, Children: ui.Nodes{
-		ui.Field{Key: "room", Kind: "select", Label: l.t("发到", "Send to", "送り先"), Options: places, Value: places[0].Value, Required: true},
-		ui.Field{Key: "repo", Kind: "select", Label: l.t("仓库", "Repository", "リポジトリ"), Options: repos, Value: repos[0].Value, Required: true},
-		ui.Field{
-			Key: "on", Kind: "multi", Label: l.t("订阅内容", "Events", "通知内容"), Options: events, Value: []string{issue.OnRelease},
-			Help: l.t("版本发布后推送版本号、更新日志和下载页面。正式版与测试版可分别订阅，草稿不推送。", "Published releases include the version, notes and download page. Subscribe to stable and pre-releases separately. Drafts are excluded.", "公開後にバージョン、更新内容、ダウンロードページを通知します。正式版とテスト版は個別に選択でき、下書きは通知しません。"),
-		},
-		ui.Field{
-			Key: "digest", Kind: "select", Label: l.t("每天的简报", "Daily digest", "毎日のまとめ"), Options: hours, Value: "-1", Required: true,
-			Help: l.t("说前一天新开、解决的 issue，新开、合并的 PR 和发布的版本。没有动静的那天不发。", "Issues opened and resolved, pull requests opened and merged, and releases of the day before. Quiet days are skipped.", "前日に作成、解決された issue、作成、マージされた PR、リリースをまとめます。動きのない日は送りません。"),
-		},
-		ui.Button{ID: "notice-save", Label: l.t("保存", "Save", "保存"), Look: "primary", Action: ui.Action{Do: "notice", Form: "notice"}},
-	}}), nil
+	return ui.Nodes{field, ui.Field{
+		Key: "digest", Kind: "select", Label: l.event(issue.OnDigest), Options: hours, Value: strconv.Itoa(digest), Required: true,
+		Help: l.t("前一天新开、解决的 issue，新开、合并的 PR 和发布的版本。没有动静的那天不发。", "Issues opened and resolved, pull requests opened and merged, and releases of the day before. Quiet days are skipped.", "前日に作成、解決された issue、作成、マージされた PR、リリースをまとめます。動きのない日は送りません。"),
+	}}
 }
 
-func (b *Board) actNotice(ctx context.Context, l lang, r plugin.UIRequest) (out ui.Reply, ok bool, err error) {
-	done := ui.Reply{Toast: &ui.Toast{Text: l.t("保存了", "Saved", "保存しました"), Tone: ui.Mint}, Reload: true}
+func (l lang) noticeForm(repos []string, rooms []plugin.ChatRoom, bind bool, draft map[string]any) ui.Form {
+	id, label := "notice", l.t("保存订阅", "Subscribe", "購読を保存")
+	target := l.t("群、话题或私聊", "Group, topic or private chat", "グループ・トピック・個別")
+	on := []string{issue.OnRelease}
+	if bind {
+		id, label = "bind", l.t("绑定并保存订阅", "Link and save", "連携して保存")
+		target = l.t("目标群或话题", "Group or topic", "グループまたはトピック")
+		on = nil
+	}
+	var places []ui.Option
+	names := make(map[string]int, len(rooms))
+	for _, r := range rooms {
+		name := l.destination(r)
+		names[name]++
+		places = append(places, ui.Option{Value: issue.Key(r.RoomRef), Label: name})
+	}
+	for i, p := range places {
+		if names[p.Label] > 1 {
+			places[i].Label += " · " + p.Value
+		}
+	}
+	repo, _ := draft["repo"].(string)
+	if repo == "" {
+		repo = repos[0]
+	}
+	room, _ := draft["room"].(string)
+	if draft != nil {
+		on = many(draft["on"])
+	}
+	action := ui.Action{Do: id, Args: map[string]any{"create": true}}
+	fields := ui.Nodes{ui.Grid{Min: "m", Columns: 2, Children: ui.Nodes{
+		ui.Field{Key: "repo", Kind: "select", Label: l.t("仓库", "Repository", "リポジトリ"), Options: repoOptions(repos), Value: repo, Required: true},
+		ui.Field{
+			Key: "room", Kind: "select", Label: target, Options: places, Value: room, Required: !bind,
+			Note: l.t("没看到话题？先在目标话题里给机器人发一条消息。", "Missing topic? Message the bot in that topic first.", "トピックがない場合は、その中でボットにメッセージを送ってください。"),
+		},
+	}}}
+	fields = append(fields, l.eventFields(bind, on, -1)...)
+	if bind {
+		fields = append(fields, l.previewButtons("bind", ""))
+	}
+	return ui.Form{ID: id, Children: fields, Label: label, Submit: &action}
+}
+
+func (b *Board) actNotice(ctx context.Context, l lang, r plugin.UIRequest) (ui.Reply, bool, error) {
+	key, _ := r.Args["key"].(string)
+	stamp, _ := r.Args["stamp"].(string)
 	switch r.Action {
 	case "unnotice":
-		key, _ := r.Args["key"].(string)
-		return done, true, b.Desk.Change(ctx, func(s *issue.Settings) error {
-			s.Notices = slices.DeleteFunc(s.Notices, func(v issue.Notice) bool { return noticeID(v) == key })
+		err := b.Desk.Change(ctx, func(s *issue.Settings) error {
+			if v, ok := subscription.Find(*s, key); !ok || stamp != "" && stamp != subscription.Stamp(v) {
+				return notice.ErrChanged
+			}
+			subscription.Stop(s, key)
 			return nil
 		})
-	case "notice":
-		wanted, _ := r.Form["room"].(string)
-		repo, _ := r.Form["repo"].(string)
-		hour, _ := r.Form["digest"].(string)
-		v := issue.Notice{Repo: repo, Digest: -1}
-		if h, err := strconv.Atoi(hour); err == nil && h >= 0 && h < 24 {
-			v.Digest = h
-		}
-		for _, k := range kinds {
-			if slices.Contains(many(r.Form["on"]), k) {
-				v.On = append(v.On, k)
-			}
-		}
-		if len(v.On) == 0 && v.Digest < 0 {
-			return ui.Reply{Errors: map[string]string{"on": l.t("至少选一样，或者选个发简报的时间", "Choose at least one, or a time for the digest", "一つ以上選ぶか、まとめの時刻を選んでください")}}, true, nil
-		}
-		rooms, err := b.Desk.Rooms(ctx)
 		if err != nil {
-			return out, true, err
+			return l.noticeError(err), true, nil
 		}
-		i := slices.IndexFunc(rooms, func(x plugin.ChatRoom) bool { return issue.Key(x.RoomRef) == wanted })
-		if i < 0 {
-			return ui.Reply{Errors: map[string]string{"room": l.t("机器人已经不在这里了", "The bot is no longer there", "ボットはもうそこにいません")}}, true, nil
+		out := ui.Reply{Toast: &ui.Toast{Text: l.t("通知已停止", "Notices stopped", "通知を停止しました"), Tone: ui.Mint}, Reload: true}
+		if r.Route.Path == "/notices/detail" {
+			out.To = "/notices"
 		}
-		v.Room, v.Name, v.Direct = rooms[i].RoomRef, rooms[i].Name, rooms[i].Direct
-		now, version := b.Desk.Now(), rand.Text()
-		return done, true, b.Desk.Change(ctx, func(s *issue.Settings) error {
-			if !slices.Contains(s.Repos, v.Repo) {
-				return errors.New(l.gone())
-			}
-			i := slices.IndexFunc(s.Notices, func(x issue.Notice) bool { return noticeID(x) == noticeID(v) })
-			v.Since, v.Versions = map[string]time.Time{}, map[string]string{}
-			record := func(kind string, wasOn bool) {
-				if wasOn {
-					v.Since[kind] = s.Notices[i].Since[kind]
-					v.Versions[kind] = s.Notices[i].Versions[kind]
-				} else {
-					v.Since[kind], v.Versions[kind] = now, version
-				}
-			}
-			for _, k := range v.On {
-				record(k, i >= 0 && slices.Contains(s.Notices[i].On, k))
-			}
-			if v.Digest >= 0 {
-				record(issue.OnDigest, i >= 0 && s.Notices[i].Digest >= 0)
-			}
-			if i >= 0 {
-				s.Notices[i] = v
-			} else {
-				s.Notices = append(s.Notices, v)
-			}
-			return nil
-		})
+		return out, true, nil
+	case "bind", "notice":
+		out, err := b.saveNotice(ctx, l, r, key, stamp)
+		return out, true, err
+	case "notice-preview", "notice-test", "notice-resend":
+		return b.deliver(ctx, l, r, key), true, nil
 	}
-	return out, false, nil
+	return ui.Reply{}, false, nil
+}
+
+func (b *Board) saveNotice(ctx context.Context, l lang, r plugin.UIRequest, key, stamp string) (ui.Reply, error) {
+	bind := r.Action == "bind"
+	wanted, _ := r.Form["room"].(string)
+	repo, _ := r.Form["repo"].(string)
+	if key != "" {
+		set, err := b.Desk.Settings(ctx)
+		if err != nil {
+			return ui.Reply{}, err
+		}
+		v, ok := subscription.Find(set, key)
+		if !ok || stamp != subscription.Stamp(v) {
+			return l.noticeError(notice.ErrChanged), nil
+		}
+		wanted, repo = issue.Key(v.Room), v.Repo
+	}
+	hour := -1
+	if !bind {
+		text, _ := r.Form["digest"].(string)
+		if h, err := strconv.Atoi(text); err == nil && h >= 0 && h < 24 {
+			hour = h
+		}
+	}
+	chosen := many(r.Form["on"])
+	var on []string
+	for _, k := range kinds {
+		if slices.Contains(chosen, k) {
+			on = append(on, k)
+		}
+	}
+	if !bind && len(on) == 0 && hour < 0 {
+		return ui.Reply{Errors: map[string]string{"on": l.t("至少选一样，或者选个发简报的时间", "Choose at least one, or a time for the digest", "一つ以上選ぶか、まとめの時刻を選んでください")}}, nil
+	}
+	rooms, err := b.destinations(ctx, bind)
+	if err != nil {
+		return l.noticeError(err), nil
+	}
+	i := slices.IndexFunc(rooms, func(v plugin.ChatRoom) bool { return issue.Key(v.RoomRef) == wanted })
+	if i < 0 {
+		if key != "" {
+			return l.noticeError(notice.ErrChanged), nil
+		}
+		return ui.Reply{Errors: map[string]string{"room": l.t("请选择机器人当前能访问的聊天", "Choose a chat the bot can access", "ボットがアクセスできるチャットを選んでください")}}, nil
+	}
+	now, version := b.Desk.Now(), rand.Text()
+	change := b.Desk.Change
+	if bind {
+		change = b.Docs.Change
+	}
+	target := subscription.Key(issue.Notice{Room: rooms[i].RoomRef, Repo: repo})
+	create, _ := r.Args["create"].(bool)
+	already := errors.New("already subscribed")
+	err = change(ctx, func(s *issue.Settings) error {
+		v, found := subscription.Find(*s, target)
+		if key != "" && (!found || stamp != subscription.Stamp(v)) {
+			return notice.ErrChanged
+		}
+		if !bind && create && found {
+			return already
+		}
+		return subscription.Save(s, rooms[i], repo, on, hour, bind, now, version)
+	})
+	switch {
+	case errors.Is(err, already):
+		return ui.Reply{To: detailPath(target), Toast: &ui.Toast{Text: l.t("已订阅，请在这里调整通知", "Already subscribed. Edit this subscription here.", "購読済みです。こちらで変更してください。")}}, nil
+	case errors.Is(err, subscription.ErrRepository):
+		return ui.Reply{Errors: map[string]string{"repo": l.gone()}}, nil
+	case err != nil:
+		return l.noticeError(err), nil
+	}
+	out := ui.Reply{Toast: &ui.Toast{Text: l.t("保存了", "Saved", "保存しました"), Tone: ui.Mint}, Reload: true}
+	if bind && len(on) == 0 {
+		out.Toast.Text = l.t("已绑定，通知没有变化", "Linked. Notices unchanged.", "連携しました。通知は変更していません。")
+		return out, nil
+	}
+	if key == "" {
+		out.To = detailPath(target)
+	} else {
+		out.Close = "edit-notice"
+	}
+	if b.Notice.Arrange(ctx) != nil {
+		out.Toast = &ui.Toast{Tone: ui.Lemon, Text: l.t("已保存。", "Saved. ", "保存しました。") + l.inactive()}
+	}
+	return out, nil
 }
