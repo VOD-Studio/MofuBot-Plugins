@@ -1,4 +1,13 @@
 {
+	"1.1.1": {
+		"min_mofubot": "0.2.35",
+		"en": "Distinguishes the in-group moderation panel title from the admin panel in Plugin Apps.",
+		"zh": "区分后台全局面板与群内入口面板的标题，避免插件应用页出现两个同名「群管理」。",
+		"ja": "プラグインアプリ一覧で管理画面用とグループ内用のタイトルを区別しました。",
+		"details": [
+			"将面向聊天室管理员的 `room` 入口标题调整为「群管理（群内面板）」，与后台「群管理」区分开。"
+		]
+	},
 	"1.1.0": {
 		"min_mofubot": "0.2.35",
 		"en": "Safer reports and confirmation for high-risk actions. Adds private appeals, a group admin panel, per-group rules and daily digests.",
