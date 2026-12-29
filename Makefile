@@ -7,6 +7,7 @@ check:
 	go vet ./...
 	shellcheck scripts/*.sh
 	bash scripts/test-release-plan.sh
+	bash scripts/test-release-notes.sh
 	go run actionlint.kjanat.dev/cmd/actionlint@v1.17.1
 
 audit:

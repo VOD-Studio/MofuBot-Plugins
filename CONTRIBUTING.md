@@ -6,7 +6,7 @@
 
 1. 从 `main` 拉分支。使用 `go.mod` 指定的 Go 版本，准备 Git、Make、Bash、jq、ShellCheck、unzip 和 shasum。仓库依赖已发布的 [Go 插件 SDK](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md)，无需检出主程序。
 2. 按下方规范在 `plugins/<id>/` 内开发。目录名和清单的 `id` 必须一致。写明命令、配置、联网时会发送的数据和数据源的使用条件，更新[中文](README.md)和[英文](README.en.md)列表。
-3. 提高受影响插件的 `major.minor.patch` 版本。例如修改 `internal/dates` 时，万年历和摸鱼日历都要升版。外部模块升级也要检查使用者。只改测试、文档或交付流程不需要给插件升版。
+3. 提高受影响插件的 `major.minor.patch` 版本。例如修改 `internal/dates` 时，万年历和摸鱼日历都要升版。升级 `go.mod` 中的外部模块（包括 MofuBot 插件 SDK）时，只有功能变化或安全修复确实影响到的插件才需要升版，不要给未改动插件批量刷补丁版本。只改测试、文档或交付流程不需要给插件升版。
 4. 提交和 PR 标题采用 Conventional Commits 格式，例如 `feat(weather): support regional forecasts`。同步最新 `main`、通过 `CI OK` 并解决评审讨论后，普通 PR 使用 **Create a merge commit** 合入，保留各次提交。只有下方的发布清单 PR 使用压缩合并。
 
 ## 官方插件的目录和依赖
@@ -34,7 +34,7 @@ plugins/<id>/
 
 - `plugin.json` 的 `name`、`description` 和配置项的文字用英文，中文和日文写在 `locales` 的 `zh`、`ja` 里，缺一种不能打包。命令的 `Description` 和工具的 `Title` 同样用英文，其他写法放在 `Locales`。工具的 `Description` 只给模型看，不翻译。
 - `icon` 用[后台图标](https://github.com/VOD-Studio/MofuBot/blob/main/web/src/admin/shared/ui/icons.ts)的名称，`network` 列出会联系的域名，不联网写 `[]`。
-- 每次升版在 `notes.json` 顶部加一条英文、中文和日文的更新说明，一句话写清楚用户会看到什么变化。它会显示在后台挑版本的地方。
+- 每次升版在 `notes.json` 顶部加一条记录：`en`、`zh`、`ja` 各用一句话写清用户会看到的变化（显示在后台挑版本的地方）；同时在 `details` 数组里用中文分条写出本次具体变更（用于生成中文 GitHub Release 正文，与安装包摘要、最低宿主版本和提交对比链接一起展示）。
 - 改了命令或工具后运行 `make capabilities`，把更新后的 `capabilities.json` 一起提交。管理员安装前靠它看会多出什么。
 - 市场目录列出每个插件受不可变发布保护的全部版本，管理员可以换回旧版。新版要能读旧版留下的数据，写入格式尽量让旧版也能打开。
 
