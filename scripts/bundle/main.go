@@ -167,6 +167,10 @@ func pack(dst io.Writer, work string, m plugin.Manifest) error {
 	if err := add("capabilities.json", filepath.Join("plugins", m.ID, "capabilities.json"), 0o644); err != nil {
 		return err
 	}
+	// 独立前端（ui.app/1，如交互应用和小游戏）的静态资源目录，按路径排序保证校验和可复现。
+	if err := addDir(archive, filepath.Join("plugins", m.ID, "web"), "web"); err != nil {
+		return err
+	}
 	manifest, err := archive.Create("plugin.json")
 	if err != nil {
 		return err
@@ -175,6 +179,65 @@ func pack(dst io.Writer, work string, m plugin.Manifest) error {
 		return err
 	}
 	return archive.Close()
+}
+
+func addDir(archive *zip.Writer, srcDir, dstPrefix string) error {
+	info, err := os.Stat(srcDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s 必须是目录", srcDir)
+	}
+	var files []string
+	if err := filepath.WalkDir(srcDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s 不能包含符号链接", path)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s 不是普通文件", path)
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	}); err != nil {
+		return err
+	}
+	slices.Sort(files)
+	for _, rel := range files {
+		f, err := os.Open(filepath.Join(srcDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		h := zip.FileHeader{Name: dstPrefix + "/" + rel, Method: zip.Deflate}
+		h.SetMode(0o644)
+		w, err := archive.CreateHeader(&h)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		_, copyErr := io.Copy(w, f)
+		closeErr := f.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
 }
 
 func initialize(program string, m plugin.Manifest) (c plugin.Capabilities, err error) {

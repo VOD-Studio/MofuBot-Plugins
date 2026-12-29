@@ -1,13 +1,17 @@
 name: 插件建议 / Plugin request
-description: 新插件或已有插件的改进 / Suggest a plugin or an improvement
+description: 新插件、互动小游戏或已有插件的改进 / Suggest a plugin, mini-game or improvement
 labels: [enhancement]
 body:
   - type: textarea
     attributes:
-      label: 想解决什么问题 / The problem
-      description: 举一个命令和你期望的回复。 / Give an example command and the expected reply.
+      label: 想解决什么问题或玩法 / The problem or idea
+      description: 举一个命令、互动场景或小游戏玩法，以及期望的效果。 / Describe an example command, interactive UI or mini-game flow.
     validations:
       required: true
+  - type: input
+    attributes:
+      label: 适用渠道 / Target channels
+      description: 例如 全渠道、仅网站、仅 Telegram 群等。 / e.g. all channels, site only, Telegram groups only.
   - type: textarea
     attributes:
       label: 数据来源与使用限制 / Data sources and terms

@@ -66,6 +66,9 @@ func checkText(root string, m plugin.Manifest, requireDetails bool) error {
 	if err := checkPages(m); err != nil {
 		return err
 	}
+	if err := checkUI(root, m); err != nil {
+		return err
+	}
 	for _, ch := range m.Channels {
 		ch = strings.TrimSpace(ch)
 		if ch != "*" && !validID.MatchString(ch) {
@@ -305,7 +308,7 @@ func published(id string, next [3]int) (bool, error) {
 		return false, err
 	}
 	ref := "refs/tags/" + tag
-	args := []string{"diff", "--quiet", ref, "--", "plugins/" + id + "/plugin.json", "plugins/" + id + "/capabilities.json", ":(exclude)**/*_test.go"}
+	args := []string{"diff", "--quiet", ref, "--", "plugins/" + id + "/plugin.json", "plugins/" + id + "/capabilities.json", "plugins/" + id + "/web", ":(exclude)**/*_test.go"}
 	for line := range strings.SplitSeq(string(paths), "\n") {
 		kind, value, _ := strings.Cut(line, " ")
 		switch kind {
@@ -321,6 +324,13 @@ func published(id string, next [3]int) (bool, error) {
 			return false, fmt.Errorf("%s 的内容有变化，请提高 plugin.json 的版本号", id)
 		}
 		return false, err
+	}
+	untracked, err := exec.Command("git", "ls-files", "--others", "--exclude-standard", "--", "plugins/"+id+"/web").Output()
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.TrimSpace(untracked)) != 0 {
+		return false, fmt.Errorf("%s 的内容有变化，请提高 plugin.json 的版本号", id)
 	}
 	return true, nil
 }

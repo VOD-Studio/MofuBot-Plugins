@@ -1,59 +1,73 @@
 # 参与开发
 
-这里维护可以从市场独立安装的插件。修改宿主、插件协议或随镜像提供的插件，请到 [MofuBot](https://github.com/VOD-Studio/MofuBot) 提交。
+这里维护所有可以从市场独立安装的官方插件（包括聊天工具、平台集成、管理面板以及互动应用 / 小游戏）。修改宿主、插件协议、SDK 或随镜像提供的参考样例，请到 [MofuBot](https://github.com/VOD-Studio/MofuBot) 提交。
 
 ## 开发一个插件
 
 1. 从 `main` 拉分支。使用 `go.mod` 指定的 Go 版本，准备 Git、Make、Bash、jq、ShellCheck、unzip 和 shasum。仓库依赖已发布的 [Go 插件 SDK](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md)，无需检出主程序。
-2. 按下方规范在 `plugins/<id>/` 内开发。目录名和清单的 `id` 必须一致。写明命令、配置、联网时会发送的数据和数据源的使用条件，更新[中文](README.md)和[英文](README.en.md)列表。
+2. 按下方规范在 `plugins/<id>/` 内开发。目录名和清单的 `id` 必须一致。在 `plugins/<id>/README.md` 写清用法、命令、配置、联网时会发送的数据和数据源的使用条件（**无需修改仓库根 README**）。
 3. 提高受影响插件的 `major.minor.patch` 版本。例如修改 `internal/dates` 时，万年历和摸鱼日历都要升版。升级 `go.mod` 中的外部模块（包括 MofuBot 插件 SDK）时，只有功能变化或安全修复确实影响到的插件才需要升版，不要给未改动插件批量刷补丁版本。只改测试、文档或交付流程不需要给插件升版。
-4. 提交和 PR 标题采用 Conventional Commits 格式，例如 `feat(weather): support regional forecasts`。同步最新 `main`、通过 `CI OK` 并解决评审讨论后，普通 PR 使用 **Create a merge commit** 合入，保留各次提交。只有下方的发布清单 PR 使用压缩合并。
+4. 提交和 PR 标题采用 Conventional Commits 格式，例如 `feat(weather): 支持分区域天气预报`。同步最新 `main`、通过 `CI OK` 并解决评审讨论后，普通 PR 使用 **Create a merge commit** 合入，保留各次提交。只有下方的发布清单 PR 使用压缩合并。
 
-## 官方插件的目录和依赖
+## 目录规范与依赖
 
-**按用户安装什么来划分插件，按哪些代码会一起变化来划分 Go 包。** 同一套工作流用一个插件 ID、一份清单和一个版本。仅在用户需要独立安装、授权或更新时才另建插件。追番、放送表和 B 站动态都随 `bangumi` 安装。
+**按用户安装什么来划分插件，按哪些代码会一起变化来划分 Go 包。** 同一套工作流用一个插件 ID、一份清单和一个版本；仅在用户需要独立安装、授权或更新时才另建插件。所有官方互动应用和小游戏插件也都放在 `plugins/<id>/` 下，不放进 MofuBot 主仓库。
 
 ```text
 plugins/<id>/
-├── plugin.json
+├── plugin.json             # 清单：含 locales(zh/ja)、icon、network、channels、ui、permissions
 ├── capabilities.json       # 由 make capabilities 生成
-├── notes.json              # 每个版本改了什么
+├── notes.json              # 每个版本改了什么（含 en/zh/ja 摘要与 details）
+├── README.md               # 该插件自己的说明文档（市场「主页」直达此目录）
 ├── main.go                 # 进程入口，装配依赖、初始化、Serve
-└── internal/
-    ├── <业务包>/           # 命令和工具、业务规则、数据源、同包测试
-    └── <另一业务包>/       # 有独立职责时再拆
+├── internal/
+│   ├── <业务包>/           # 命令和工具、业务规则、数据源、同包测试
+│   └── <另一业务包>/       # 有独立职责时再拆
+└── web/                    # 可选：ui.app/1 独立前端（如小游戏、画板）的静态资源，自动打包进 ZIP
 ```
 
-- **单一功能**：参考[每日一言](plugins/hitokoto/internal/quote)。`plugin.go` 注册命令和工具，业务文件按职责命名。命令和模型工具调用同一套规则。不要为只有一个实现的函数预先建多层接口。
-- **多个数据源**：参考[热榜](plugins/trending/internal/ranking)。聚合逻辑留在业务包，来源各自负责请求、字段校验和转换；只有需要独立复用或维护时再拆包。
-- **多功能、有状态**：参考[追番助手](plugins/bangumi)。`internal/anime` 和 `internal/bilibili` 各自注册能力，入口统一装配，互不直接调用；`internal/personal` 提供公用存储。每个模块使用独立数据子目录，不能读取另一个模块的存档。
-- **共享代码**：共用根 `go.mod`。只在一个插件中使用的代码留在该插件的 `internal/`；多个插件确实共用时才提升到仓库根 `internal/`。根共享包不能依赖插件。不要跨插件导入实现或读取其他插件的文件。
+- **单一功能**：参考 [每日一言](plugins/hitokoto/internal/quote)。`plugin.go` 注册命令和工具，业务文件按职责命名。命令和模型工具调用同一套规则，不要为只有一个实现的函数预先建多层接口。
+- **多个数据源**：参考 [热榜](plugins/trending/internal/ranking)。聚合逻辑留在业务包，来源各自负责请求、字段校验和转换；只有需要独立复用或维护时再拆包。
+- **多功能、有状态**：参考 [追番助手](plugins/bangumi) 或 [GitHub](plugins/github)。各业务子模块注册能力、入口统一装配、互不直接调用；每个模块使用独立数据子目录，不能读取另一个模块的存档。
+- **共享代码**：共用根 `go.mod`。只在一个插件中使用的代码留在该插件的 `internal/`；多个插件确实共用时才提升到仓库根 `internal/`。根共享包不能依赖插件，不要跨插件导入实现或读取其他插件的文件。
 - **测试**：`*_test.go` 跟随被测包；跨模块行为可以在插件根目录测试。用固定数据覆盖外部响应、错误和时间边界，测试不依赖公网。按插件运行 `go test -race ./plugins/<id>/...`，不要漏掉子包。
 
-## 名称、说明和版本
+## 清单、多语言、渠道与版本
 
-- `plugin.json` 的 `name`、`description` 和配置项的文字用英文，中文和日文写在 `locales` 的 `zh`、`ja` 里，缺一种不能打包。命令的 `Description` 和工具的 `Title` 同样用英文，其他写法放在 `Locales`。工具的 `Description` 只给模型看，不翻译。
-- `icon` 用[后台图标](https://github.com/VOD-Studio/MofuBot/blob/main/web/src/admin/shared/ui/icons.ts)的名称，`network` 列出会联系的域名，不联网写 `[]`。
+- `plugin.json` 的 `name`、`description` 和配置项文字用英文，中文和日文写在 `locales` 的 `zh`、`ja` 里，缺一种不能打包。命令的 `Description`、工具的 `Title`、权限 `reason` 与 `ui` 标题同样补齐 `zh`、`ja`。工具的 `Description` 只给模型看，不翻译。
+- 可在 `plugin.json` 顶部写 `"$schema": "https://raw.githubusercontent.com/VOD-Studio/MofuBot/main/sdk/plugin/plugin.schema.json"` 获得编辑器和 AI 的实时补全与校验。
+- `icon` 用[后台图标](https://github.com/VOD-Studio/MofuBot/blob/main/web/src/admin/shared/ui/icons.ts)的名称；`network` 列出会联系的域名，不联网写 `[]`。
+- **`channels`（渠道声明）**：如果插件只适用于特定渠道（例如 Telegram 群管理或仅在网站聊天的互动小游戏），必须声明 `"channels": ["telegram"]` 或 `["site"]` 等。省略或包含 `"*"` 表示全渠道通用。MofuBot 后台会在市场、列表、详情、设置和渠道页展示该限制并自动隔离不适用的渠道。
 - 每次升版在 `notes.json` 顶部加一条记录：`en`、`zh`、`ja` 各用一句话写清用户会看到的变化（显示在后台挑版本的地方）；同时在 `details` 数组里用中文分条写出本次具体变更（用于生成中文 GitHub Release 正文，与安装包摘要、最低宿主版本和提交对比链接一起展示）。
-- 改了命令或工具后运行 `make capabilities`，把更新后的 `capabilities.json` 一起提交。管理员安装前靠它看会多出什么。
+- 改了命令、工具、钩子或能力后运行 `make capabilities`，把更新后的 `capabilities.json` 一起提交。
 - 市场目录列出每个插件受不可变发布保护的全部版本，管理员可以换回旧版。新版要能读旧版留下的数据，写入格式尽量让旧版也能打开。
 
-## 后台页面
+## 界面、应用与小游戏（`ui`）
 
-- 一个插件默认只占一个侧栏入口。只在有浏览、管理或诊断需求时增加页面。`plugin.json` 的 `pages` 声明稳定的英文 ID、英文标题和 `zh`、`ja` 标题，插件注册同 ID 的 `plugin.PageHandler`。`pages` 不属于 `capabilities.json`。
-- 带页面的插件在清单与 `notes.json` 当前版本同时写 `min_mofubot`（至少 `0.2.16`，不带 `v`）。历史记录保留各自的最低版本，不能把新版要求套到旧包上。
-- `Open` 要能离线打开，构建时会用原生进程逐页检查三种语言。需要出网检测时由管理员点击按钮触发，限制超时与并发。`Act` 校验操作名和参数，不接受临时地址、路径或用户身份。浏览条件由请求携带，不在进程内共享选中的日期或页码。
-- 后台页面不是个人空间。只展示公开资料或管理员有权查看的信息。参考[追番助手](plugins/bangumi/internal/board)，页面与命令复用数据源，不解析聊天回复，不展示个人记录。安装实际 ZIP 后验证侧栏、操作、停用和异常状态。
+新插件统一使用现代 `ui` 协议（不再使用旧版 `pages`）：
+
+- **常规界面首选组件树（`ui.tree/1`）**：适合看板、日志、规则配置、表单和统计页。纯 Go 返回结构化组件树，零前端依赖，自动统一莫芙主题、深色模式与移动端排版。参考 [GitHub](plugins/github/internal/board) 和 [群管理](plugins/moderation/internal/guard)。
+- **小游戏与自绘交互用独立前端（`ui.app/1`）**：适合画板、桌游、消消乐、实时 Canvas/WebGL 等需要完全自由渲染的场景：
+  - 在 `plugin.json` 的 `requires` 声明 `"ui.app/1"`，在 `ui` 里声明 `"view": "app"` 与 `"entry": "index.html"`（或 `web/` 下的子路径 `.html`），按面向谁选择 `"audience"`：`admin`（管理员）、`user`（个人）、`site`（全站共用）或 `room`（聊天室共用）。
+  - 把静态 HTML/JS/CSS 放进 `plugins/<id>/web/`；打包器会自动校验入口文件并将 `web/` 下的所有普通文件按确定顺序打进 ZIP，同时在版本检查中追踪 `web/` 的变化。
+  - 前端接入宿主样式变量与通信桥接见 [SDK 独立前端文档](https://github.com/VOD-Studio/MofuBot/blob/main/sdk/plugin/README.md#独立前端)。
+- 带 `ui` 的插件要在清单和 `notes.json` 当前版本同时写清 `min_mofubot`（不带 `v`）。历史版本保留各自的最低宿主版本。
+- 管理员界面需能离线打开，CI 的 `make smoke` 会将新包实际安装进隔离宿主并校验中、英、日文视图导航。后台页面不是个人空间，只展示公开资料或管理员有权查看的信息。
 
 ## 命令、数据与升级
 
-聊天命令和独立后台页面都可以没有。先说清插件在什么时候做什么。整句直答用 `before`，只给模型补充背景用 `context`，回复后的处理用 `after`。需要模型按需调用时提供工具；只有用户需要快捷入口时才加命令。几项开关用宿主设置就够了，不必为了配置单建页面。`plugin.json` 里的 `command` 是启动程序，与聊天命令无关。打包时至少要有一种能力：钩子、工具、模型、命令或页面。
+聊天命令和独立界面都可以没有。先说清插件在什么时候做什么：整句直答用 `before`，只给模型补充背景用 `context`，回复后的处理用 `after`。需要模型按需调用时提供工具；只有用户需要快捷入口时才加命令。几项开关用宿主设置就够了，不必为了配置单建界面。打包时至少要有一种能力：钩子、工具、模型、命令、健康检查或界面。
 
-- 命令和别名使用小写英文，以字母开头，可含数字、下划线，最多 32 个字符。示例、翻页和错误提示使用相同英文命令；回复和用户输入可用中文。多功能插件按功能加前缀，避免与其他插件抢占同名命令。打包时检查根目录结构与实际初始化返回的命令。
+- 命令和别名使用小写英文（`^[a-z][a-z0-9_]{0,31}$`）。示例、翻页和错误提示使用相同英文命令；回复和用户输入可用中文。多功能插件按功能加前缀，避免与其他插件抢占同名命令。
 - 只读工具用 `ReadOnly`；只修改当前说话人自己插件记录的工具用 `OwnData`。不要把标为已读、删除或关注标为只读。群内输出公开，不代其他人读写。个人记录按 `SiteID` 和 `Speaker` 隔离，缺失身份时拒绝操作，不用群 `Owner` 代替。
 - 网络请求传递 `context`，限定超时、并发和大小，复用 `internal/public`。外部标题与正文只作资料，复用 `internal/feed` 清洗。管理员配置的地址不接受聊天参数覆盖。不得将密钥、内部路径或请求凭据写进回复。
-- 持久化只使用宿主提供的 `DataDir`。并发更新不得丢记录，写入失败保留旧数据，不在持锁时请求网络。变更格式要说明旧数据如何读取或迁移，并覆盖重启、损坏和跨用户隔离。删除公开命令或别名属于破坏性变更，升主版本并列出替代用法。
-- 运行时资源需要 `go:embed` 或显式打包；不要依赖仓库工作目录。插件仍从 `./plugins/<id>` 构建，版本检查按 `go list -deps` 追踪它导入的私有包与共享包。
+- 持久化只使用宿主提供的 `DataDir` 或 `storage/1` 宿主存储。并发更新不得丢记录，写入失败保留旧数据，不在持锁时请求网络。变更格式要说明旧数据如何读取或迁移，并覆盖重启、损坏和跨用户隔离。删除公开命令或别名属于破坏性变更，升主版本并列出替代用法。
+- 运行时资源需通过 `go:embed` 或 `plugins/<id>/web/` 打包，不要依赖仓库工作目录。版本检查按 `go list -deps` 追踪 Go 源码、嵌入文件与 `web/` 目录。
+
+## 文档规范
+
+- **根 `README.md` / `README.en.md`**：只介绍插件仓库定位、商店入口、安装方法与开发导航，**不列出逐插件表格或长篇使用手册**。
+- **`plugins/<id>/README.md`**：记录该插件自己的快速上手、命令表、配置说明、隐私与外部数据源条款。市场目录自动将插件的 `homepage` 指向 `plugins/<id>`，用户点开即可直接阅读。
 
 ## 本地验证
 

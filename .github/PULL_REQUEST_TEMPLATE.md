@@ -3,6 +3,7 @@
 ## 怎么验证的 / How it was verified
 
 - [ ] `make ci` 通过 / passes
-- [ ] 受影响的插件都已更新独立版本，或本次无需发版 / Bumped each affected plugin version, or no release needed
-- [ ] 说明新增数据来源、发出的数据、授权限制和配置变化 / Documented new sources, outbound data, terms and configuration changes
-- [ ] 遵循[插件目录与命令规范](../CONTRIBUTING.md)，涉及个人数据时覆盖隔离与升级 / Followed the plugin layout and English command rules; checked isolation and upgrades for personal data
+- [ ] 受影响的插件都已更新独立版本与 `notes.json`（含 `details`），或本次无需发版 / Bumped affected plugin versions and `notes.json`, or no release needed
+- [ ] 平台专属插件已在 `plugin.json` 声明 `channels` / Declared `channels` for channel-specific plugins
+- [ ] 新增或变更的用法、配置、数据源与权限说明已写在 `plugins/<id>/README.md` / Documented usage, config, sources and limits in `plugins/<id>/README.md`
+- [ ] 遵循[目录、界面与命令规范](../CONTRIBUTING.md)及 [AGENTS.md](../AGENTS.md) / Followed layout, UI and command conventions
