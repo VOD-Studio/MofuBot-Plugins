@@ -1,7 +1,7 @@
 {
   "id": "moderation",
   "name": "Group Moderation",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Stops ads in Telegram groups, checks newcomers, takes reports, and mutes or bans when you say so. Starts with a trial run that only takes notes.",
   "locales": {
     "zh": {
@@ -15,6 +15,7 @@
   },
   "icon": "eye",
   "author": "MofuBot",
+  "channels": ["telegram"],
   "network": [],
   "protocol": 1,
   "command": ["./plugin"],

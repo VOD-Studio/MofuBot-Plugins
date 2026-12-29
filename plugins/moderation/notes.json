@@ -1,4 +1,14 @@
 {
+  "1.0.1": {
+    "min_mofubot": "0.2.35",
+    "en": "Declares Telegram-only channel support so commands and switches stay out of website and other chats on MofuBot 0.2.36+.",
+    "zh": "声明仅适用于 Telegram 渠道，在 MofuBot 0.2.36+ 中不再出现在网站与其他平台的命令和渠道设置里。",
+    "ja": "Telegram チャンネル専用であることを明示し、MofuBot 0.2.36 以降ではサイトや他プラットフォームのコマンドや設定に表示されないようにしました。",
+    "details": [
+      "在插件清单中声明 `channels: [\"telegram\"]`，在 MofuBot 0.2.36+ 的渠道设置、命令、工具与消息钩子中自动实现渠道隔离。",
+      "升级所依赖的 MofuBot 插件 SDK 至 v0.2.36，仍兼容 MofuBot 0.2.35。"
+    ]
+  },
   "1.0.0": {
     "en": "Stops ads, checks newcomers, takes reports and keeps a log you can undo from. Starts with a trial run",
     "zh": "拦广告、验证新人、收举报，处罚都有记录，可以撤销。先试运行，只记录",

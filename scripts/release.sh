@@ -122,6 +122,7 @@ offer() {
         + (if .ui then {ui} else {} end)
         + (if .permissions then {permissions} else {} end)
         + (if .requires then {requires} else {} end)
+        + (if .channels then {channels} else {} end)
         + (if .min_mofubot then {min_mofubot} else {} end)
     ' "$manifest" > "$work/$id.jsonl"
 }

@@ -183,7 +183,7 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 		}
 	}
 	var buf bytes.Buffer
-	if err := pack(&buf, work, plugin.Manifest{ID: "weather", Command: []string{"./plugin"}}); err != nil {
+	if err := pack(&buf, work, plugin.Manifest{ID: "weather", Command: []string{"./plugin"}, Channels: []string{"telegram"}}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
@@ -207,6 +207,9 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 	if err := json.Unmarshal(read("plugin.json"), &manifest); err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Equal(manifest.Channels, []string{"telegram"}) {
+		t.Errorf("安装包没有保留 channels：%v", manifest.Channels)
+	}
 	if string(read("capabilities.json")) != "{}" {
 		t.Error("安装包没有带上命令和工具的清单")
 	}
@@ -220,6 +223,37 @@ func TestPackSelectsCorrectExecutable(t *testing.T) {
 		}
 		if string(read(filepath.Clean(cmd[0])+".cdx.json")) != "SBOM "+platform {
 			t.Errorf("%s 的依赖清单和程序不匹配", platform)
+		}
+	}
+}
+
+func TestCheckChannels(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "notes.json"), []byte(`{"1.0.0":{"en":"ok","zh":"好","ja":"ok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := plugin.Manifest{
+		ID:      "demo",
+		Version: "1.0.0",
+		Icon:    "eye",
+		Network: []string{},
+		Locales: map[string]plugin.ManifestText{
+			"zh": {Name: "示例", Description: "说明"},
+			"ja": {Name: "デモ", Description: "説明"},
+		},
+	}
+	for _, valid := range [][]string{nil, {"*"}, {"telegram"}, {"site", "telegram"}} {
+		m := base
+		m.Channels = valid
+		if err := checkText(root, m, false); err != nil {
+			t.Errorf("合法渠道 %v 被拒绝：%v", valid, err)
+		}
+	}
+	for _, invalid := range [][]string{{""}, {"Telegram"}, {"site/1"}} {
+		m := base
+		m.Channels = invalid
+		if err := checkText(root, m, false); err == nil {
+			t.Errorf("非法渠道 %v 应被拒绝", invalid)
 		}
 	}
 }

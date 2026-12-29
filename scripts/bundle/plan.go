@@ -66,6 +66,12 @@ func checkText(root string, m plugin.Manifest, requireDetails bool) error {
 	if err := checkPages(m); err != nil {
 		return err
 	}
+	for _, ch := range m.Channels {
+		ch = strings.TrimSpace(ch)
+		if ch != "*" && !validID.MatchString(ch) {
+			return fmt.Errorf("支持的渠道名称不合法：%q", ch)
+		}
+	}
 	for _, lang := range languages {
 		if text := m.Locales[lang]; text.Name == "" || text.Description == "" {
 			return fmt.Errorf("缺少 %s 的名称或说明", lang)
