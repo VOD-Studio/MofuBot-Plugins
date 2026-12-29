@@ -326,12 +326,13 @@ func TestPublishedIgnoresExternalModChanges(t *testing.T) {
 	run("git", "commit", "-q", "-m", "initial")
 	run("git", "tag", "demo/v1.0.0")
 
-	// 外部模块摘要与测试文件变化不应迫使未改动插件升版。
+	// 外部模块摘要、测试文件与插件文档变化不应迫使未改动插件升版。
 	write("go.sum", "example.com/sdk v1.1.0 h1:bbb=\n")
 	write("plugins/demo/main_test.go", "package main\n")
+	write("plugins/demo/README.md", "# Demo\n")
 	already, err := published("demo", [3]int{1, 0, 0})
 	if err != nil || !already {
-		t.Fatalf("仅外部依赖或测试变化应视为已发布：already=%v err=%v", already, err)
+		t.Fatalf("仅外部依赖、测试或文档变化应视为已发布：already=%v err=%v", already, err)
 	}
 
 	// 插件依赖的共享内部包变化时，仍需提高版本号。
@@ -345,5 +346,125 @@ func TestPublishedIgnoresExternalModChanges(t *testing.T) {
 	write("plugins/demo/main.go", "package main\n\nimport \"example.com/testplugins/internal/shared\"\n\nfunc main() { println(shared.Value()) }\n")
 	if _, err := published("demo", [3]int{1, 0, 0}); err == nil {
 		t.Error("插件源码变化后应要求提高版本号")
+	}
+
+	// 恢复插件源码，新增未暂存或已提交的独立前端 web/ 文件时，也应要求提高版本号。
+	write("plugins/demo/main.go", "package main\n\nimport \"example.com/testplugins/internal/shared\"\n\nfunc main() { _ = shared.Value() }\n")
+	write("plugins/demo/web/index.html", "<!doctype html><html></html>\n")
+	if _, err := published("demo", [3]int{1, 0, 0}); err == nil {
+		t.Error("新增未追踪的独立前端 web/ 资源后应要求提高版本号")
+	}
+	run("git", "add", "plugins/demo/web/index.html")
+	run("git", "commit", "-q", "-m", "add web frontend")
+	if _, err := published("demo", [3]int{1, 0, 0}); err == nil {
+		t.Error("提交独立前端 web/ 资源后应要求提高版本号")
+	}
+}
+
+func TestCheckUIAndPackWebAssets(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	if err := os.MkdirAll("plugins/mini/web/assets", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("plugins/mini/capabilities.json", []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("plugins/mini/web/index.html", []byte("<h1>Hi</h1>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("plugins/mini/web/assets/app.js", []byte("console.log('ok')"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("LICENSE", []byte("MIT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets {
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, "mini"), []byte(target), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, "mini.cdx.json"), []byte("SBOM "+target), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m := plugin.Manifest{
+		ID:         "mini",
+		Version:    "1.0.0",
+		MinMofuBot: "0.2.36",
+		Requires:   []string{plugin.FeatureApp},
+		UI: []plugin.UIInfo{{
+			ID:       "game",
+			At:       plugin.AtApp,
+			Audience: plugin.ForRoom,
+			View:     plugin.ViewApp,
+			Entry:    "index.html",
+			Title:    "Mini Game",
+			Locales:  map[string]string{"zh": "小游戏", "ja": "ミニゲーム"},
+		}},
+	}
+	if err := checkUI("plugins/mini", m); err != nil {
+		t.Fatalf("合法的 ui.app/1 清单应通过校验：%v", err)
+	}
+
+	noReq := m
+	noReq.Requires = nil
+	if err := checkUI("plugins/mini", noReq); err == nil {
+		t.Error("未声明 ui.app/1 能力时应校验失败")
+	}
+
+	badPlace := m
+	badPlace.UI = []plugin.UIInfo{{
+		ID:       "game",
+		At:       plugin.AtSettings,
+		Audience: plugin.ForRoom,
+		View:     plugin.ViewApp,
+		Entry:    "index.html",
+		Title:    "Mini Game",
+		Locales:  map[string]string{"zh": "小游戏", "ja": "ミニゲーム"},
+	}}
+	if err := checkUI("plugins/mini", badPlace); err == nil {
+		t.Error("不允许的位置与观众组合应校验失败")
+	}
+
+	bad := m
+	bad.UI = []plugin.UIInfo{{
+		ID:       "game",
+		At:       plugin.AtApp,
+		Audience: plugin.ForRoom,
+		View:     plugin.ViewApp,
+		Entry:    "missing.html",
+		Title:    "Mini Game",
+		Locales:  map[string]string{"zh": "小游戏", "ja": "ミニゲーム"},
+	}}
+	if err := checkUI("plugins/mini", bad); err == nil {
+		t.Error("缺少 web/ 入口文件时应校验失败")
+	}
+
+	var buf bytes.Buffer
+	if err := pack(&buf, work, m); err != nil {
+		t.Fatalf("打包带 web/ 的插件失败：%v", err)
+	}
+	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles := map[string]string{
+		"web/index.html":    "<h1>Hi</h1>",
+		"web/assets/app.js": "console.log('ok')",
+	}
+	for name, want := range wantFiles {
+		f, err := r.Open(name)
+		if err != nil {
+			t.Fatalf("安装包缺少 %s：%v", name, err)
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil || string(data) != want {
+			t.Fatalf("%s 内容不符：got=%q err=%v", name, data, err)
+		}
 	}
 }
