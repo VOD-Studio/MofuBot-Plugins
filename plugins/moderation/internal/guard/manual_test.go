@@ -144,7 +144,7 @@ func TestUsernameReuseTargetsOnlyCurrentHolder(t *testing.T) {
 	}, nil)
 	f.say(stranger, "旧消息", nil)
 	f.say(newHolder, "新消息", nil)
-	if got := f.order(owner, "ban", "@passer", ""); !strings.HasPrefix(got, "已把 现持有者 封禁。") {
+	if got := f.confirmOrder(owner, "ban", "@passer", ""); !strings.HasPrefix(got, "已把 现持有者 封禁。") {
 		t.Fatalf("应按现在的用户名处罚：%s", got)
 	}
 	f.expect("ban telegram:60 0")
@@ -174,11 +174,7 @@ func TestReportButtonAndDeskRecheckTarget(t *testing.T) {
 	id := f.cases()[0].Key
 	press := func() plugin.PressResult {
 		t.Helper()
-		out, err := f.Press(t.Context(), f.room, post.MessageID, owner, "c:ban:"+id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
+		return f.pressPost(post, owner, "c:ban:"+id)
 	}
 	decide := func(audience string) string {
 		t.Helper()
@@ -213,10 +209,15 @@ func TestReportButtonAndDeskRecheckTarget(t *testing.T) {
 		t.Fatalf("普通网站用户不能操作后台：%s", got)
 	}
 	f.expect()
-	if out := press(); out.Toast != "已封禁" {
+	if out := press(); !strings.Contains(out.Toast, "确认卡片") {
 		t.Fatalf("解除故障后原按钮应仍可用：%+v", out)
 	}
-	f.expect("delete 1", "ban telegram:50 0")
+	f.expect()
+	q := f.confirmPost()
+	if out := f.pressPost(q, owner, q.Buttons[0][0].Data); out.Toast != "已封禁" {
+		t.Fatalf("确认后应封禁：%+v", out)
+	}
+	f.expect("ban telegram:50 0")
 }
 
 func TestPardonKeepsFailedActionAvailable(t *testing.T) {
@@ -237,32 +238,32 @@ func TestPardonKeepsFailedActionAvailable(t *testing.T) {
 				return nil
 			})
 			f.say(stranger, "早", nil)
-			f.order(owner, "mute", "", "1")
+			f.confirmOrder(owner, "mute", "", "1")
 			f.at = f.at.Add(time.Millisecond)
-			f.order(owner, "ban", "", "1")
+			f.confirmOrder(owner, "ban", "", "1")
 			got := f.order(owner, "pardon", stranger.ID, "")
 			if !strings.Contains(got, "暂时不能解除") || strings.Contains(got, "次数也清掉了") {
 				t.Fatalf("不能谎称全部解除：%s", got)
 			}
-			failedCase, success := Mute, "unban telegram:50 0"
-			if failed == plugin.ModerateUnban {
-				failedCase, success = Ban, "unmute telegram:50 0"
+			did := []string{"mute telegram:50 86400", "ban telegram:50 0"}
+			if failed == plugin.ModerateUnmute {
+				did = append(did, "unban telegram:50 0")
 			}
 			for _, e := range f.cases() {
-				want := Undone
-				if e.Value.Action == failedCase {
-					want = Done
+				want := Done
+				if failed == plugin.ModerateUnmute && e.Value.Action == Ban {
+					want = Undone
 				}
 				if e.Value.State != want {
 					t.Fatalf("%s 应为 %s：%+v", e.Value.Action, want, e.Value)
 				}
 			}
-			f.expect("mute telegram:50 86400", "ban telegram:50 0", success)
+			f.expect(did...)
 			enabled.Store(false)
 			if got := f.order(owner, "pardon", stranger.ID, ""); !strings.Contains(got, "次数也清掉了") {
 				t.Fatalf("原编号应能重试没解除的处罚：%s", got)
 			}
-			f.expect("mute telegram:50 86400", "ban telegram:50 0", success, failed+" telegram:50 0")
+			f.expect("mute telegram:50 86400", "ban telegram:50 0", "unban telegram:50 0", "unmute telegram:50 0")
 			for _, e := range f.cases() {
 				if e.Value.State != Undone {
 					t.Fatalf("重试应更新仍生效的处罚：%+v", e.Value)
@@ -299,7 +300,7 @@ func TestManualMuteSupersedesVerificationOnlyWhenExecuted(t *testing.T) {
 			post := f.beginCheck()
 			f.room.Put(plugin.ChatMessage{ID: "previous", Sender: stranger})
 			got := f.order(owner, "mute", "2h", "previous")
-			want := []string{"mute telegram:50 86700"}
+			want := []string{"mute telegram:50 1200"}
 			if reject {
 				if !strings.Contains(got, "手动禁言被拒绝") || f.pressCheck(post).Toast != "好了，可以说话了" {
 					t.Fatalf("处罚被拒绝后，仍然可以完成验证：%s", got)
@@ -325,15 +326,20 @@ func TestReportButtonBanCancelsVerificationTimeout(t *testing.T) {
 	f.order(owner, "report", "", "reported")
 	card := f.room.Posts()[1]
 	id := f.cases()[0].Key
-	if out, err := f.Press(t.Context(), f.room, card.MessageID, owner, "c:ban:"+id); err != nil || out.Toast != "已封禁" {
-		t.Fatalf("举报按钮应封禁：%+v %v", out, err)
+	if out := f.pressPost(card, owner, "c:ban:"+id); !strings.Contains(out.Toast, "确认卡片") {
+		t.Fatalf("举报按钮应发起确认：%+v", out)
+	}
+	f.expect("mute telegram:50 1200")
+	q := f.confirmPost()
+	if out := f.pressPost(q, owner, q.Buttons[0][0].Data); out.Toast != "已封禁" {
+		t.Fatalf("确认后应封禁：%+v", out)
 	}
 	if out := f.pressCheck(post); out.Toast != "已经过期了" {
 		t.Fatalf("封禁后验证按钮已失效：%+v", out)
 	}
 	f.at = f.at.Add(time.Hour)
 	f.g.expire(t.Context())
-	f.expect("mute telegram:50 86700", "delete reported", "ban telegram:50 0")
+	f.expect("mute telegram:50 1200", "ban telegram:50 0")
 }
 
 func TestManualReversalOnlyCancelsVerificationWhenItUnmutes(t *testing.T) {
@@ -348,10 +354,14 @@ func TestManualReversalOnlyCancelsVerificationWhenItUnmutes(t *testing.T) {
 		t.Run(example.start+"/"+example.reverse, func(t *testing.T) {
 			f := start(t, func(s *Settings) { s.Check = true })
 			f.room.Put(plugin.ChatMessage{ID: "previous", Sender: stranger})
-			if got := f.order(owner, example.start, "", "previous"); !strings.HasPrefix(got, "已把") {
+			if got := f.confirmOrder(owner, example.start, "", "previous"); !strings.HasPrefix(got, "已把") {
 				t.Fatalf("没有先执行历史处罚：%s", got)
 			}
-			post := f.beginCheck()
+			if err := f.Member(t.Context(), f.room, plugin.MemberParams{Change: plugin.MemberJoined, Person: stranger, By: stranger}); err != nil {
+				t.Fatal(err)
+			}
+			posts := f.room.Posts()
+			post := posts[len(posts)-1]
 			if example.desk {
 				out, err := f.Act(t.Context(), plugin.UIRequest{
 					UI: "desk", Lang: "zh", Viewer: plugin.Viewer{Audience: plugin.ForAdmin},
@@ -369,9 +379,9 @@ func TestManualReversalOnlyCancelsVerificationWhenItUnmutes(t *testing.T) {
 			f.at = f.at.Add(time.Hour)
 			f.g.expire(t.Context())
 			if example.start == "ban" {
-				f.expect("ban telegram:50 0", "mute telegram:50 86700", "unban telegram:50 0", "unmute telegram:50 0")
+				f.expect("ban telegram:50 0", "mute telegram:50 1200", "unban telegram:50 0", "unmute telegram:50 0")
 			} else {
-				f.expect("mute telegram:50 86400", "mute telegram:50 86700", "unmute telegram:50 0")
+				f.expect("mute telegram:50 86400", "mute telegram:50 1200", "unmute telegram:50 0")
 			}
 		})
 	}
@@ -410,27 +420,28 @@ func TestReportPersistsBeforeSendingAndRetries(t *testing.T) {
 	report := func(f *fake) (plugin.Result, error) {
 		return f.Say(t.Context(), f.room, plugin.ChatMessage{ID: "command", Sender: owner, ReplyTo: msg.ID}, "report", "")
 	}
-	if out, err := report(f); err == nil || strings.Contains(out.Text, "已经告诉") || sends.Load() != 0 {
+	if out, err := report(f); err == nil || sends.Load() != 0 {
 		t.Fatalf("存不下举报不能发送或报成功：%+v %v，发送 %d 次", out, err, sends.Load())
 	}
 	exec(`DROP TRIGGER unavailable`)
-	if out, err := report(f); err != nil || !strings.Contains(out.Text, "已登记") || !strings.Contains(out.Text, "重试") {
-		t.Fatalf("发送失败应确认登记而非送达：%+v %v", out, err)
+	if out, err := report(f); err != nil || out.Text != reportReceipt {
+		t.Fatalf("回执不应公开送达结果：%+v %v", out, err)
 	}
 	rows := f.cases()
 	if len(rows) != 1 || rows[0].Value.MessageID != msg.ID || len(rows[0].Value.Cards) != 0 {
 		t.Fatalf("失败后应保留一条可重试的举报：%+v", rows)
 	}
 	delivered.Store(true)
-	if out, err := report(f); err != nil || out.Text != "已经告诉管理员，谢谢。" {
-		t.Fatalf("重试应立即真正告诉管理员：%+v %v", out, err)
+	f.at = f.at.Add(20 * time.Second)
+	if out, err := report(f); err != nil || out.Text != reportReceipt {
+		t.Fatalf("冷却后可重投原记录，但回执不变：%+v %v", out, err)
 	}
 	if posts := f.room.Posts(); len(posts) != 2 || !strings.Contains(posts[0].Buttons[0][0].Data, rows[0].Key) {
 		t.Fatalf("只应送达一次，且使用原有记录：%+v", posts)
 	}
 	// 新会话没有原消息，也应靠持久化记录给出真实回执，不再重复投递。
 	second := manualRoom(t, store, nil, nil)
-	if out, err := report(second); err != nil || out.Text != "已经告诉管理员，谢谢。" || len(second.room.Posts()) != 0 {
+	if out, err := report(second); err != nil || out.Text != reportReceipt || len(second.room.Posts()) != 0 {
 		t.Fatalf("原举报已送达，不用再发：%+v %v", out, err)
 	}
 	if got := second.cases(); len(got) != 1 || len(got[0].Value.Cards) != 2 {
@@ -455,13 +466,13 @@ func TestConcurrentReportsDoNotPromiseDeliveryOrDuplicate(t *testing.T) {
 		return nil
 	})
 	f.room.Put(plugin.ChatMessage{ID: "message", Text: "待核实", Sender: stranger})
-	report := func(name string) (plugin.Result, error) {
-		return f.Say(ctx, f.room, plugin.ChatMessage{ID: name, Sender: owner, ReplyTo: "message"}, "report", "")
+	report := func(name string, from plugin.ChatPerson) (plugin.Result, error) {
+		return f.Say(ctx, f.room, plugin.ChatMessage{ID: name, Sender: from, ReplyTo: "message"}, "report", "")
 	}
 	first := make(chan error, 1)
 	go func() {
-		out, err := report("first")
-		if err == nil && out.Text != "已经告诉管理员，谢谢。" {
+		out, err := report("first", owner)
+		if err == nil && out.Text != reportReceipt {
 			err = plugintest.Refused(out.Text)
 		}
 		first <- err
@@ -473,15 +484,16 @@ func TestConcurrentReportsDoNotPromiseDeliveryOrDuplicate(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("没有收到首个举报的发送请求")
 	}
-	out, err := report("second")
+	out, err := report("second", helper)
 	close(release)
-	if err != nil || !strings.Contains(out.Text, "正在") || strings.Contains(out.Text, "已经告诉") {
-		t.Errorf("同时举报只能说正在处理，不能抢发或谎称送达：%+v %v", out, err)
+	if err != nil || out.Text != reportReceipt {
+		t.Errorf("同时举报的回执不能透露别人的举报或送达情况：%+v %v", out, err)
 	}
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
-	if sends.Load() != 2 || len(f.cases()) != 1 {
-		t.Fatalf("并发举报应只登记一次并各通知两位管理员一次，实际发送 %d 次", sends.Load())
+	rows := f.cases()
+	if sends.Load() != 2 || len(rows) != 1 || strings.Join(rows[0].Value.Reporters, ",") != owner.ID+","+helper.ID {
+		t.Fatalf("并发举报应加入同一个案子并只通知一次：发送 %d 次，记录 %+v", sends.Load(), rows)
 	}
 }

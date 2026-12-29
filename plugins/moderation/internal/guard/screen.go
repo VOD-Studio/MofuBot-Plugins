@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ type tongue string
 
 func (l tongue) say(zh, en, ja string) string {
 	switch l {
-	case "zh":
+	case "", "zh": // 聊天平台不一定提供语言，沿用群管其他命令的中文。
 		return zh
 	case "ja":
 		return ja
@@ -30,8 +31,12 @@ const perPage = 30
 
 func (g *Guard) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 	l := tongue(r.Lang)
+	if r.Viewer.Audience != plugin.ForAdmin {
+		return ui.View{Children: ui.Nodes{ui.Empty{Title: l.deskDenied()}}}, nil
+	}
 	view := ui.View{Nav: []ui.NavItem{
 		{Label: l.say("记录", "Log", "記録"), To: "/", Icon: "diary"},
+		{Label: l.say("申诉复核", "Appeals", "申立て"), To: "/appeals", Icon: "inbox"},
 		{Label: l.say("规则", "Rules", "ルール"), To: "/rules", Icon: "check"},
 		{Label: l.say("放行的人", "Trusted", "許可した人"), To: "/people", Icon: "persona"},
 		{Label: l.say("试一试", "Try it", "試す"), To: "/try", Icon: "search"},
@@ -47,6 +52,17 @@ func (g *Guard) open(ctx context.Context, r plugin.UIRequest) (ui.View, error) {
 		view.Children, err = g.peoplePage(ctx, l, groups)
 	case "/try":
 		view.Children = tryPage(l)
+	case "/daily":
+		view.Children, err = g.summaryPage(ctx, r, l, groups, Group{})
+	case "/appeals":
+		key := r.Param("group", "")
+		group := parseGroup(key)
+		if key != "" && (group.SiteID == "" || group.GroupID == "") {
+			view.Children = ui.Nodes{ui.Empty{Title: l.say("找不到这个群", "Group not found", "グループが見つかりません")}}
+			return view, nil
+		}
+		view.Children, err = g.casePage(ctx, r, l, group, true)
+		view.Children = append(ui.Nodes{groupFilter(l, key, groups)}, view.Children...)
 	default:
 		view.Children, err = g.logPage(ctx, r, l, groups)
 	}
@@ -65,13 +81,22 @@ func groupOptions(l tongue, groups []plugin.ChatRoom) []ui.Option {
 func (l tongue) state(c Case) (string, string) {
 	switch c.State {
 	case Waiting:
+		if c.Action != "" {
+			return l.say("待确认：", "Needs confirmation: ", "要確認：") + l.action(c, true), ui.Lemon
+		}
 		return l.say("等你看", "Needs a look", "確認待ち"), ui.Lemon
 	case Trial:
 		return l.say("试运行会", "Trial: would ", "試運転：") + l.action(c, true), ui.Sky
+	case Done:
+		if c.Kind == KindExternal {
+			return l.action(c, false), ui.Sky
+		}
 	case Ignored:
 		return l.say("没问题", "Fine", "問題なし"), ui.Muted
 	case Undone:
 		return l.say("已撤销", "Undone", "取り消し済み"), ui.Muted
+	case Expired:
+		return l.say("期限已到", "Term ended", "期限終了"), ui.Muted
 	case Failed:
 		return l.say("没有成功", "Failed", "失敗"), ui.Danger
 	}
@@ -88,6 +113,19 @@ func (l tongue) action(c Case, would bool) string {
 	}
 	switch c.Action {
 	case Mute:
+		if c.Kind == KindExternal {
+			return l.say("Telegram 权限受限", "Restricted on Telegram", "Telegram での権限制限")
+		}
+		if c.Until > 0 && c.AppliedAt > 0 {
+			seconds := c.Until - time.Unix(0, c.AppliedAt).Unix()
+			if seconds > 0 && seconds%3600 != 0 {
+				minutes := strconv.FormatInt(seconds/60, 10)
+				return pick("禁言 "+minutes+" 分钟", "mute "+minutes+"m", minutes+" 分ミュート")
+			}
+		}
+		if c.Hours == 0 {
+			return pick("禁言", "mute", "ミュート")
+		}
 		return pick("禁言 "+length(c.Hours), "mute "+hours+"h", hours+" 時間ミュート")
 	case Hold:
 		return pick("禁言，等管理员决定", "mute until an admin decides", "管理者が決めるまでミュート")
@@ -95,8 +133,18 @@ func (l tongue) action(c Case, would bool) string {
 		return pick("移出群", "remove", "退出")
 	case Ban:
 		return pick("封禁", "ban", "BAN")
+	case Warn:
+		return pick("警告", "warn", "警告")
+	case plugin.ModerateUnmute:
+		return l.say("Telegram 限制解除", "Telegram restrictions lifted", "Telegram での制限を解除")
+	case plugin.ModerateUnban:
+		return pick("解除封禁", "unbanned", "BAN 解除")
+	case "changed":
+		return pick("记录身份变更", "membership changed", "メンバー権限変更")
+	case Delete:
+		return pick("删消息", "delete", "削除")
 	}
-	return pick("删消息", "delete", "削除")
+	return l.say("已记录", "Recorded", "記録済み")
 }
 
 func (l tongue) kind(kind string) string {
@@ -111,6 +159,8 @@ func (l tongue) kind(kind string) string {
 		return l.say("进群的名字", "Name on joining", "参加時の名前")
 	case KindCheck:
 		return l.say("没有通过入群验证", "Didn't pass the join check", "参加確認を通過せず")
+	case KindExternal:
+		return l.say("Telegram 群内操作（机器人没有执行）", "External Telegram action (not by this bot)", "Telegram 側の操作（ボットは実行していません）")
 	}
 	return l.say("广告", "Ad", "広告")
 }
@@ -176,79 +226,122 @@ func (l tongue) why(hits []rules.Hit) string {
 }
 
 func (g *Guard) logPage(ctx context.Context, r plugin.UIRequest, l tongue, groups []plugin.ChatRoom) (ui.Nodes, error) {
-	group, state, after := r.Param("group", ""), r.Param("state", ""), r.Param("after", "")
-	now := g.now()
-	week, blocked, trial, waiting := now.Unix()-7*86400, 0, 0, 0
-	items := []ui.Moment{}
+	key := r.Param("group", "")
+	group := parseGroup(key)
+	if key != "" && (group.SiteID == "" || group.GroupID == "") {
+		return ui.Nodes{ui.Empty{Title: l.say("找不到这个群", "Group not found", "グループが見つかりません")}}, nil
+	}
+	set, _, err := g.Settings(ctx, group)
+	if err != nil {
+		return nil, err
+	}
+	to := "/daily"
+	if key != "" {
+		to += "?" + url.Values{"group": {key}}.Encode()
+	}
+	out := ui.Nodes{ui.Button{ID: "daily-summary", Label: l.say("查看昨日简报", "View yesterday's digest", "昨日の集計を見る"), Icon: "calendar", Action: ui.Action{To: to}}}
+	if len(groups) == 0 {
+		out = append(out, ui.Empty{
+			Title: l.say("还没有看到群", "No groups yet", "グループがまだありません"), Icon: "plane",
+			Text: l.say("在 Telegram 里把机器人拉进群并设为管理员，打开“删除消息”和“封禁用户”。有人说话以后，群就会出现在这里。", "Add the bot to a Telegram group as an admin who can delete messages and ban users. The group shows up here once someone talks.", "Telegram のグループにボットを管理者として追加し、「メッセージの削除」と「ユーザーのブロック」を許可します。だれかが話すとここに表示されます。"),
+		})
+	} else if !set.Enforce && !set.Off && !set.GlobalPause {
+		title := l.say("本群正在试运行：只记录，不动手", "This group is in trial mode: records only", "このグループは試運転中：記録のみ")
+		if key == "" {
+			title = l.say("共用规则正在试运行；独立设置的群可能不同", "Shared rules are in trial mode; groups with their own rules may differ", "共通ルールは試運転中です。独自ルールのグループは異なる場合があります")
+		}
+		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{
+			ui.Text{Style: "title", Text: title},
+			ui.Text{Text: l.say("看几天记录，没有误伤再到“规则”里正式开始。", "Watch the log for a few days. When nothing is flagged by mistake, start for real under Rules.", "数日記録を見て、誤検出がなければ「ルール」で本番に切り替えます。")},
+		}})
+	}
+	page, err := g.casePage(ctx, r, l, group, true)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(out, groupFilter(l, key, groups)), page...), nil
+}
+
+func groupFilter(l tongue, key string, groups []plugin.ChatRoom) ui.Filter {
+	return ui.Filter{ID: "group", Param: "group", Label: l.say("群", "Group", "グループ"), Value: key, Options: groupOptions(l, groups)}
+}
+
+func (g *Guard) casePage(ctx context.Context, r plugin.UIRequest, l tongue, group Group, desk bool) (ui.Nodes, error) {
+	state, source, after := r.Param("state", ""), r.Param("source", ""), r.Param("after", "")
+	appeals := r.Route.Path == "/appeals"
+	appeal := r.Param("appeal", appealPending)
+	if appeal != appealAccepted && appeal != appealRejected && appeal != "all" {
+		appeal = appealPending
+	}
+	items := make([]ui.Moment, 0, perPage)
 	next := ""
+	now := g.now().UTC()
+	week, to := now.AddDate(0, 0, -7).Unix(), now.Unix()+1
+	var status guardSummary
 	err := each(ctx, g, cases, "", func(e plugin.Entry[Case]) bool {
 		c := e.Value
-		if group != "" && c.key() != group {
+		if group != (Group{}) && c.Group != group {
 			return true
 		}
-		if c.At >= week {
-			switch c.State {
-			case Done:
-				if c.Kind != KindManual {
-					blocked++
-				}
-			case Trial:
-				trial++
+		if !appeals {
+			status.add(c, week, to)
+		}
+		if after != "" && e.Key <= after {
+			return true
+		}
+		if appeals {
+			if c.AppealState == "" || (appeal != "all" && c.AppealState != appeal) {
+				return true
 			}
-		}
-		if c.State == Waiting {
-			waiting++
-		}
-		if state != "" && c.State != state || after != "" && e.Key <= after {
+		} else if (state != "" && c.State != state) || (source != "" && caseSource(c.Kind) != source) {
 			return true
 		}
 		if len(items) < perPage {
-			items = append(items, g.moment(l, e.Key, c))
+			items = append(items, g.moment(l, e.Key, c, desk))
 		} else if next == "" {
 			next = items[len(items)-1].Key
+			return !appeals
 		}
 		return true
 	})
 	if err != nil {
 		return nil, err
 	}
-	set, _, err := g.Settings(ctx, parseGroup(group))
-	if err != nil {
-		return nil, err
-	}
 	out := ui.Nodes{}
-	if len(groups) == 0 {
-		out = append(out, ui.Empty{
-			Title: l.say("还没有看到群", "No groups yet", "グループがまだありません"), Icon: "plane",
-			Text: l.say("在 Telegram 里把机器人拉进群并设为管理员，打开“删除消息”和“封禁用户”。有人说话以后，群就会出现在这里。", "Add the bot to a Telegram group as an admin who can delete messages and ban users. The group shows up here once someone talks.", "Telegram のグループにボットを管理者として追加し、「メッセージの削除」と「ユーザーのブロック」を許可します。だれかが話すとここに表示されます。"),
-		})
-	} else if !set.Enforce && !set.Off {
-		out = append(out, ui.Container{Surface: "card", Tone: ui.Lemon, Children: ui.Nodes{
-			ui.Text{Style: "title", Text: l.say("试运行中：只记录，不动手", "Trial run: it only takes notes", "試運転中：記録だけで、何もしません")},
-			ui.Text{Text: l.say("看几天记录，没有误伤再到“规则”里正式开始。", "Watch the log for a few days. When nothing is flagged by mistake, start for real under Rules.", "数日記録を見て、誤検出がなければ「ルール」で本番に切り替えます。")},
+	if appeals {
+		out = append(out, ui.Filter{ID: "appeal-state", Param: "appeal", Label: l.say("复核状态", "Review status", "審査状況"), Value: appeal, Options: []ui.Option{
+			{Value: appealPending, Label: l.appealStatus(appealPending)},
+			{Value: appealAccepted, Label: l.appealStatus(appealAccepted)},
+			{Value: appealRejected, Label: l.appealStatus(appealRejected)},
+			{Value: "all", Label: l.say("所有申诉", "All appeals", "すべての申立て")},
 		}})
-	}
-	out = append(out,
-		ui.Grid{Min: "xs", Columns: 3, Children: ui.Nodes{
-			ui.Stat{Value: strconv.Itoa(blocked), Label: l.say("7 天里处理了", "Handled in 7 days", "7 日間の処理")},
-			ui.Stat{Value: strconv.Itoa(trial), Label: l.say("7 天里试运行会拦", "Trial hits in 7 days", "7 日間の試運転での検出")},
-			ui.Stat{Value: strconv.Itoa(waiting), Label: l.say("等你看", "Needs a look", "確認待ち")},
-		}},
-		ui.Row{Wrap: true, Gap: ui.S, Children: ui.Nodes{
-			ui.Filter{ID: "group", Param: "group", Label: l.say("群", "Group", "グループ"), Value: group, Options: groupOptions(l, groups)},
+	} else {
+		out = append(out,
+			ui.Grid{Min: "xs", Columns: 3, Children: ui.Nodes{
+				ui.Stat{Value: strconv.Itoa(status.handled), Label: l.say("近 7 天已执行", "Applied in 7 days", "過去 7 日間の実行")},
+				ui.Stat{Value: strconv.Itoa(status.trial), Label: l.say("近 7 天试运行", "Trial hits in 7 days", "過去 7 日間の試運転")},
+				ui.Stat{Value: strconv.Itoa(status.waiting), Label: l.say("当前待处理", "Needs action now", "現在の対応待ち")},
+			}},
 			ui.Filter{ID: "state", Param: "state", Label: l.say("状态", "Status", "状態"), Value: state, Options: []ui.Option{
 				{Value: "", Label: l.say("全部", "All", "すべて")},
 				{Value: Waiting, Label: l.say("等你看", "Needs a look", "確認待ち")},
 				{Value: Trial, Label: l.say("试运行", "Trial", "試運転")},
-				{Value: Done, Label: l.say("处理了", "Handled", "処理済み")},
+				{Value: Done, Label: l.say("已处理或外部操作", "Completed or external", "処理済みまたは外部操作")},
 				{Value: Failed, Label: l.say("没有成功", "Failed", "失敗")},
 				{Value: Undone, Label: l.say("已撤销", "Undone", "取り消し済み")},
+				{Value: Expired, Label: l.say("期限已到", "Term ended", "期限終了")},
 				{Value: Ignored, Label: l.say("没问题", "Fine", "問題なし")},
 			}},
-		}},
-		ui.Timeline{ID: "log", Items: items, Page: &ui.Paging{Param: "after", Next: next}, Empty: ui.Nodes{ui.Empty{Title: l.say("没有记录", "Nothing here", "記録はありません"), Icon: "check"}}},
-	)
-	return out, nil
+			ui.Filter{ID: "source", Param: "source", Label: l.say("来源", "Source", "記録元"), Value: source, Options: []ui.Option{
+				{Value: "", Label: l.say("全部", "All", "すべて")},
+				{Value: sourceAutomatic, Label: l.say("自动规则", "Automatic rules", "自動ルール")},
+				{Value: KindManual, Label: l.say("人工操作", "Manual moderation", "手動管理")},
+				{Value: KindReport, Label: l.say("举报", "Member reports", "通報")},
+				{Value: KindExternal, Label: l.say("Telegram 群内操作", "External Telegram actions", "Telegram 側の操作")},
+			}},
+		)
+	}
+	return append(out, ui.Timeline{ID: "log", Items: items, Page: &ui.Paging{Param: "after", Next: next}, Empty: ui.Nodes{ui.Empty{Title: l.say("没有记录", "Nothing here", "記録はありません"), Icon: "check"}}}), nil
 }
 
 func parseGroup(key string) Group {
@@ -267,21 +360,30 @@ func plain(p plugin.ChatPerson) string {
 	return out
 }
 
-func (g *Guard) moment(l tongue, id string, c Case) ui.Moment {
+func (g *Guard) moment(l tongue, id string, c Case, desk bool) ui.Moment {
 	state, tone := l.state(c)
-	out := ui.Moment{Key: id, At: time.Unix(c.At, 0).UTC().Format(time.RFC3339), Title: plain(c.Person), Lead: ui.Nodes{ui.Tag{Text: state, Tone: tone}}}
-	about := l.kind(c.Kind)
+	out := ui.Moment{
+		Key: id, At: time.Unix(c.At, 0).UTC().Format(time.RFC3339), Title: plain(c.Person),
+		Children: ui.Nodes{ui.Row{Children: ui.Nodes{ui.Tag{Text: state, Tone: tone}}}},
+	}
+	about := l.say("来源：", "Source: ", "記録元：") + l.kind(c.Kind)
 	if c.RoomName != "" {
 		about += " · " + c.RoomName
 	}
-	if c.By != "" {
-		about += " · " + l.say("举报的人 ", "reported by ", "通報者 ") + c.By
+	if desk && c.By != "" {
+		about += " · " + l.say("提交人 ", "submitted by ", "提出者 ") + c.By
 	}
 	if c.Last != "" {
 		about += " · " + l.say("处理的人 ", "handled by ", "対応者 ") + c.Last
 	}
-	if c.liftAction() != "" {
+	if desk && c.ActorID != "" {
+		about += " · " + l.say("操作人编号 ", "actor ID ", "操作した人の ID ") + c.ActorID
+	}
+	if desk && c.liftAction() != "" {
 		about += " · " + l.say("Telegram 编号 ", "Telegram ID ", "Telegram ID ") + c.Person.ID
+	}
+	if c.Until > 0 {
+		about += " · " + l.say("期限 ", "term ends ", "期限 ") + time.Unix(c.Until, 0).UTC().Format(time.RFC3339)
 	}
 	if c.Text != "" {
 		out.Children = append(out.Children, ui.Text{Text: c.Text, Lines: 4})
@@ -289,10 +391,36 @@ func (g *Guard) moment(l tongue, id string, c Case) ui.Moment {
 	if len(c.Hits) > 0 {
 		out.Children = append(out.Children, ui.Text{Style: "note", Text: l.why(c.Hits)})
 	}
-	if c.Note != "" {
+	if c.State == Waiting && c.Action != "" {
+		out.Children = append(out.Children, ui.Text{Style: "note", Text: l.say("尚未对成员执行这项处罚，须由管理员确认。", "The suggested penalty has not been applied. An admin must confirm it.", "提案された処分はまだ実行されていません。管理者が確認してください。")})
+	} else if c.Note != "" {
 		out.Children = append(out.Children, ui.Text{Style: "note", Text: c.Note})
 	}
 	out.Children = append(out.Children, ui.Text{Style: "note", Tone: ui.Muted, Text: about})
+	if c.AppealState != "" {
+		status := l.appealStatus(c.AppealState)
+		if c.Misjudged {
+			status += " · " + l.say("确认误判", "Confirmed false positive", "誤判定を確認")
+		}
+		if c.Reviewer != "" {
+			status += " · " + l.say("复核人：", "Reviewed by: ", "審査：") + c.Reviewer
+		}
+		out.Children = append(out.Children, ui.Text{Style: "title", Text: status}, ui.Text{Text: c.Appeal})
+		if c.AppealState == appealPending {
+			out.Menu = append(out.Menu, l.item(id, acceptAppeal, c), l.item(id, rejectAppeal, c))
+		}
+	}
+	if desk {
+		if len(c.Reporters) > 0 {
+			out.Children = append(out.Children, ui.Text{Style: "note", Text: l.say("已登记举报人：", "Registered reporters: ", "登録済みの通報者：") + strings.Join(c.Reporters, ", ")})
+		}
+		if len(c.History) > 0 {
+			out.Children = append(out.Children, ui.Text{Style: "note", Text: l.say("操作记录", "Audit trail", "操作履歴")})
+			for _, event := range c.History {
+				out.Children = append(out.Children, ui.Text{Style: "note", Text: event})
+			}
+		}
+	}
 	for _, action := range c.choices() {
 		out.Menu = append(out.Menu, l.item(id, action, c))
 	}
@@ -301,27 +429,57 @@ func (g *Guard) moment(l tongue, id string, c Case) ui.Moment {
 
 func (l tongue) item(id, action string, c Case) ui.MenuItem {
 	out := ui.MenuItem{Action: ui.Action{Do: "decide", Args: map[string]any{"id": id, "action": action}}}
+	var scope string
 	switch action {
 	case Undo:
 		out.Label = l.say("撤销", "Undo", "取り消す")
+		scope = l.undoScope(c)
 	case Ignore:
 		out.Label = l.say("没问题", "It's fine", "問題なし")
 	case Trust:
 		out.Label = l.say("以后都放行这个人", "Always trust this person", "今後この人を許可")
+		scope = l.undoScope(c) + " " + l.say("以后也会跳过对该成员的自动检查。", "Future automatic checks will also skip this member.", "今後はこのメンバーに対する自動確認も行いません。")
 	case Delete:
 		out.Label = l.say("删消息", "Delete the message", "メッセージを削除")
+		scope = l.say("被删除的消息无法恢复。", "Deleted messages cannot be restored.", "削除したメッセージは復元できません。")
 	case Mute:
 		out.Label = l.say("禁言", "Mute", "ミュート")
+		scope = l.say("在本群禁言，时长按当前群规则。", "Restricts the member in this group for the duration in the current group rules.", "現在のグループルールに定めた時間、このグループでの発言を制限します。")
+	case Hold:
+		out.Label, out.Danger = l.say("禁言等待复核", "Mute pending review", "審査までミュート"), true
+		scope = l.say("在本群禁言，直到管理员解除。", "Restricts the member in this group until an admin lifts it.", "管理者が解除するまで、このグループでの発言を制限します。")
 	case Kick:
-		out.Label = l.say("移出群", "Remove from the group", "退出させる")
+		out.Label, out.Danger = l.say("移出群", "Remove from the group", "退出させる"), true
+		scope = l.say("成员会从本群移出，但可以重新加入；撤销不会自动把对方带回群。", "Removes the member from this group. They may rejoin; undo cannot bring them back.", "メンバーをこのグループから外します。再参加は可能ですが、取り消しても自動では戻りません。")
 	case Ban:
 		out.Label, out.Danger = l.say("封禁", "Ban", "BAN"), true
-		out.Action.Confirm = &ui.Confirm{
-			Title: l.say("封禁 ", "Ban ", "BAN：") + plain(c.Person) + l.say("？", "?", ""), Label: l.say("封禁", "Ban", "BAN"), Danger: true,
-			Text: l.say("他在群里说过的话会全部消失，撤销以后也回不来。", "Everything they said in the group disappears, and undoing the ban doesn't bring it back.", "グループでの発言がすべて消え、BAN を取り消しても戻りません。"),
+		scope = l.say("封禁会阻止对方加入本群。Telegram 也可能删除对方以前的发言，解封不能恢复。", "The member cannot rejoin this group. Telegram may also delete their past messages; unbanning does not restore them.", "このグループには再参加できなくなります。過去の発言も削除される場合があり、BAN を解除しても戻りません。")
+	case acceptAppeal:
+		out.Label = l.say("通过申诉并记为误判", "Accept and mark as a false positive", "承認して誤判定として記録")
+		scope = l.undoScope(c)
+	case rejectAppeal:
+		out.Label, out.Danger = l.say("驳回申诉", "Deny appeal", "申立てを却下"), true
+		scope = l.say("保留本案现状，此申诉将关闭。", "Leaves the current case as-is and closes this appeal.", "現在の処分記録は変えず、申立てを終了します。")
+	}
+	if scope != "" {
+		target := plain(c.Person)
+		if c.RoomName != "" {
+			target += " · " + c.RoomName
 		}
+		out.Action.Confirm = &ui.Confirm{Title: out.Label + " · " + target, Label: out.Label, Text: scope, Danger: out.Danger}
 	}
 	return out
+}
+
+func (l tongue) undoScope(c Case) string {
+	switch c.liftAction() {
+	case plugin.ModerateUnmute:
+		return l.say("解除本案的发言限制，撤回本案计次；不会恢复已删除的消息。", "Lifts this case's restriction and removes its strike. Deleted messages cannot be restored.", "この記録の発言制限と違反カウントを取り消します。削除した発言は戻りません。")
+	case plugin.ModerateUnban:
+		return l.say("解除本案的封禁，撤回本案计次；不会恢复已删除的消息，也不会自动让成员回群。", "Lifts this case's ban and removes its strike. Deleted messages and membership cannot be restored.", "この記録の BAN と違反カウントを取り消します。削除した発言や参加状態は戻りません。")
+	default:
+		return l.say("只撤回本案计次（如有）。不解除其他处罚、不恢复已删除的消息，也不会自动让成员回群。", "Removes only this case's strike, if any. It does not lift other penalties, restore deleted messages, or rejoin the group for the member.", "この記録の違反カウントだけを取り消します。他の処分、削除された発言、参加状態は戻りません。")
+	}
 }
 
 func (g *Guard) peoplePage(ctx context.Context, l tongue, groups []plugin.ChatRoom) (ui.Nodes, error) {
@@ -397,20 +555,14 @@ func (g *Guard) act(ctx context.Context, r plugin.UIRequest) (ui.Reply, error) {
 	l := tongue(r.Lang)
 	// 这是宿主认证的后台入口，SDK 不会给后台管理员一个 Telegram 身份。
 	if r.Viewer.Audience != plugin.ForAdmin {
-		return ui.Reply{Toast: &ui.Toast{Text: l.say("只有后台管理员能操作", "Only control panel admins can do this", "管理画面の管理者のみ操作できます"), Tone: ui.Danger}}, nil
+		return ui.Reply{Toast: &ui.Toast{Text: l.deskDenied(), Tone: ui.Danger}}, nil
 	}
 	arg := func(key string) string { v, _ := r.Args[key].(string); return v }
 	switch r.Action {
 	case "decide":
-		c, err := g.Decide(ctx, arg("id"), arg("action"), l.say("后台", "admin panel", "管理画面"))
-		if errors.Is(err, errGone) || errors.Is(err, errHandled) {
-			return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.say("已经有人处理过了", "Someone already handled it", "すでに対応済みです")}}, nil
-		}
-		if err != nil {
-			return ui.Reply{Toast: &ui.Toast{Text: err.Error(), Tone: ui.Danger}}, nil
-		}
-		text, _ := l.state(c)
-		return ui.Reply{Reload: true, Toast: &ui.Toast{Text: text, Tone: ui.Mint}}, nil
+		action := arg("action")
+		c, err := g.Decide(ctx, arg("id"), action, l.say("后台", "admin panel", "管理画面"))
+		return decisionReply(l, action, c, err), nil
 	case "distrust":
 		key := arg("key")
 		if _, found, err := people.Get(ctx, g.host, key); err != nil || !found {
@@ -420,8 +572,32 @@ func (g *Guard) act(ctx context.Context, r plugin.UIRequest) (ui.Reply, error) {
 		return ui.Reply{Reload: true}, err
 	case "try":
 		return g.try(ctx, r, l)
-	case "save", "enforce", "own", "share":
+	case "save", "enforce", "own", "share", "pause":
 		return g.change(ctx, r, l)
 	}
 	return ui.Reply{}, fmt.Errorf("不认识的操作 %q", r.Action)
+}
+
+func (l tongue) deskDenied() string {
+	return l.say("只有后台管理员能查看和操作", "Only control panel admins can view and change this", "管理画面の管理者のみ表示・操作できます")
+}
+
+func decisionReply(l tongue, action string, c Case, err error) ui.Reply {
+	switch {
+	case errors.Is(err, errGone), errors.Is(err, errHandled):
+		return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.say("记录不可用或已经有人处理过了", "Case unavailable or already handled", "記録を利用できないか、すでに対応済みです")}}
+	case errors.Is(err, errManager):
+		return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.panelDenied(), Tone: ui.Danger}}
+	case errors.Is(err, errNewer):
+		return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.say("本案不能覆盖后来对该成员的操作，请检查较新的记录。", "This case cannot override a later action against this member. Check the newer record.", "この記録で後から行われた操作を上書きできません。新しい記録を確認してください。"), Tone: ui.Danger}}
+	case errors.Is(err, errExpired):
+		return ui.Reply{Reload: true, Toast: &ui.Toast{Text: l.say("本案的限制已到期，不会再请求解除。", "This case's restriction has reached its term. No lift was requested.", "この記録の制限は期限に達しました。解除のリクエストは行っていません。"), Tone: ui.Danger}}
+	case err != nil:
+		return ui.Reply{Toast: &ui.Toast{Text: err.Error(), Tone: ui.Danger}}
+	}
+	text, _ := l.state(c)
+	if action == acceptAppeal || action == rejectAppeal {
+		text = l.appealStatus(c.AppealState)
+	}
+	return ui.Reply{Reload: true, Toast: &ui.Toast{Text: text, Tone: ui.Mint}}
 }

@@ -44,7 +44,7 @@ func (g *Guard) look(ctx context.Context, group Group, m plugin.ChatMessage, in 
 	}
 	current := func() (Settings, bool) {
 		set, own, err := g.Settings(ctx, group)
-		return set, err == nil && !set.Off && set.Enforce == enforce && g.policyVersion(group, own) == version
+		return set, err == nil && set.automatic() && set.Enforce == enforce && g.policyVersion(group, own) == version
 	}
 	g.policy.RLock()
 	_, valid := current()
@@ -90,12 +90,13 @@ func (g *Guard) look(ctx context.Context, group Group, m plugin.ChatMessage, in 
 	}
 	key := group.person(m.Sender.ID)
 	who, found, err := people.Get(ctx, g.host, key)
-	if err != nil || !found || who.Trusted {
+	now := g.now()
+	if err != nil || !found || who.Trusted || who.old(set, now) {
 		return
 	}
 	live := list[0]
 	latest := input(live)
-	latest.New, latest.QR, latest.Seen = in.New, p.Codes, text
+	latest.New, latest.QR, latest.Seen = who.fresh(set, now), p.Codes, text
 	if live.Text == m.Text {
 		latest.Repeats = in.Repeats
 	}

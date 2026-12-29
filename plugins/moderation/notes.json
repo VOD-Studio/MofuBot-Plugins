@@ -1,18 +1,33 @@
 {
-  "1.0.1": {
-    "min_mofubot": "0.2.35",
-    "en": "Declares Telegram-only channel support so commands and switches stay out of website and other chats on MofuBot 0.2.36+.",
-    "zh": "声明仅适用于 Telegram 渠道，在 MofuBot 0.2.36+ 中不再出现在网站与其他平台的命令和渠道设置里。",
-    "ja": "Telegram チャンネル専用であることを明示し、MofuBot 0.2.36 以降ではサイトや他プラットフォームのコマンドや設定に表示されないようにしました。",
-    "details": [
-      "在插件清单中声明 `channels: [\"telegram\"]`，在 MofuBot 0.2.36+ 的渠道设置、命令、工具与消息钩子中自动实现渠道隔离。",
-      "升级所依赖的 MofuBot 插件 SDK 至 v0.2.36，仍兼容 MofuBot 0.2.35。"
-    ]
-  },
-  "1.0.0": {
-    "en": "Stops ads, checks newcomers, takes reports and keeps a log you can undo from. Starts with a trial run",
-    "zh": "拦广告、验证新人、收举报，处罚都有记录，可以撤销。先试运行，只记录",
-    "ja": "広告の防止、新人の確認、通報の受付。対処は記録され、取り消せます。最初は試運転",
-    "min_mofubot": "0.2.35"
-  }
+	"1.1.0": {
+		"min_mofubot": "0.2.35",
+		"en": "Safer reports and confirmation for high-risk actions. Adds private appeals, a group admin panel, per-group rules and daily digests.",
+		"zh": "单独点举报不会处罚发起人。高危操作需要确认，新增私聊申诉、群管面板、分群规则和每日简报。",
+		"ja": "通報操作の誤処分を防ぎ、重大な処分には確認が必要になりました。個別チャットでの申立て、管理パネル、グループ別ルール、日報を追加しました。",
+		"details": [
+			"单独点了举报命令却没有回复原消息时，会明确提示这次没有提交，不建记录、不发通知。",
+			"纯举报命令不计入广告或刷屏次数；夹带推广正文、链接或附件的消息仍按群规则检查。",
+			"拒绝举报自己的消息和举报命令。管理员误回复举报命令执行禁言、踢人或封禁时，提示改为回复原消息。",
+			"同一消息的举报合并，限制单人频率。管理员私信标明被举报人和 Telegram 编号，群内回执不透露案情或举报人数。",
+			"封禁、踢人、无限期或至少 24 小时的禁言须确认；执行前重新核实管理员、群和目标。自动规则达到这些条件时转交管理员。",
+			"新增分群观察期、分级警告、到期与解除通知。记录区分自动、人工和 Telegram 推送的外部操作，撤销时说明可恢复范围。",
+			"群管理员用 /moderation 打开私信面板，或从 /apps 打开本群的管理页面。成员可私聊 /appeal 提交申诉，管理员复核后统计误判。昨日简报可按群开启。"
+		]
+	},
+	"1.0.1": {
+		"min_mofubot": "0.2.35",
+		"en": "Declares Telegram-only channel support so commands and switches stay out of website and other chats on MofuBot 0.2.36+.",
+		"zh": "声明仅适用于 Telegram 渠道，在 MofuBot 0.2.36+ 中不再出现在网站与其他平台的命令和渠道设置里。",
+		"ja": "Telegram チャンネル専用であることを明示し、MofuBot 0.2.36 以降ではサイトや他プラットフォームのコマンドや設定に表示されないようにしました。",
+		"details": [
+			"在插件清单中声明 `channels: [\"telegram\"]`，在 MofuBot 0.2.36+ 的渠道设置、命令、工具与消息钩子中自动实现渠道隔离。",
+			"升级所依赖的 MofuBot 插件 SDK 至 v0.2.36，仍兼容 MofuBot 0.2.35。"
+		]
+	},
+	"1.0.0": {
+		"en": "Stops ads, checks newcomers, takes reports and keeps a log you can undo from. Starts with a trial run",
+		"zh": "拦广告、验证新人、收举报，处罚都有记录，可以撤销。先试运行，只记录",
+		"ja": "広告の防止、新人の確認、通報の受付。対処は記録され、取り消せます。最初は試運転",
+		"min_mofubot": "0.2.35"
+	}
 }

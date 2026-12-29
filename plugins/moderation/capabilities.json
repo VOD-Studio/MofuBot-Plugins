@@ -9,35 +9,51 @@
       }
     },
     {
-      "name": "ban",
-      "description": "Group admins: reply to a message to ban its sender, e.g. /ban or /ban 7d",
+      "name": "moderation",
+      "description": "Open group moderation (group admins only)",
       "locales": {
-        "ja": "グループ管理者用：返信した相手を BAN。例 /ban、/ban 7d",
-        "zh": "群管理员用：回复一条消息封禁对方，例如 /ban 或 /ban 7d"
+        "ja": "グループ管理を開く（管理者のみ）",
+        "zh": "打开群管理面板（仅群管理员）"
+      }
+    },
+    {
+      "name": "appeal",
+      "description": "Appeal a moderation action in a private chat with the bot",
+      "locales": {
+        "ja": "ボットとの個別チャットで処分に異議を申し立てる",
+        "zh": "私聊机器人申诉群处罚"
+      }
+    },
+    {
+      "name": "ban",
+      "description": "Group admins: reply to request a ban, e.g. /ban or /ban 7d; confirmation required",
+      "locales": {
+        "ja": "グループ管理者用：返信した相手の BAN を申請。例 /ban、/ban 7d。確認が必要",
+        "zh": "群管理员用：回复一条消息发起封禁，例如 /ban 或 /ban 7d；须二次确认"
       }
     },
     {
       "name": "mute",
-      "description": "Group admins: reply to a message to mute its sender, e.g. /mute 2h",
+      "description": "Group admins: reply to mute, e.g. /mute 2h; 24 hours or longer requires confirmation",
       "locales": {
-        "ja": "グループ管理者用：返信した相手をミュート。例 /mute 2h",
-        "zh": "群管理员用：回复一条消息禁言对方，例如 /mute 2h"
+        "ja": "グループ管理者用：返信した相手をミュート。例 /mute 2h。24 時間以上は確認が必要",
+        "zh": "群管理员用：回复一条消息禁言，例如 /mute 2h；至少 24 小时须二次确认"
       }
     },
     {
       "name": "kick",
-      "description": "Group admins: reply to a message to remove its sender, who can rejoin",
+      "description": "Group admins: reply to request removal (confirmation required); the member may rejoin",
       "locales": {
-        "ja": "グループ管理者用：返信した相手を退出させる。再参加は可能",
-        "zh": "群管理员用：回复一条消息把对方移出群，还能再进来"
+        "ja": "グループ管理者用：返信した相手の退出を申請。確認が必要。相手は再参加可能",
+        "zh": "群管理员用：回复一条消息发起移出，须二次确认；对方仍可重新加入"
       }
     },
     {
       "name": "pardon",
-      "description": "Group admins: reply to a message, enter @username, or use the Telegram ID from a case to lift a ban or mute",
+      "description": "Group admins: reply, use @username, or use the Telegram ID to lift a recorded ban or mute",
       "locales": {
-        "ja": "グループ管理者用：返信、@ユーザー名、または処分記録の Telegram ID でミュートと BAN を解除",
-        "zh": "群管理员用：回复一条消息、写 @用户名或处罚记录里的 Telegram 编号，解除禁言和封禁"
+        "ja": "グループ管理者用：返信、@ユーザー名、または Telegram ID で記録済みのミュートと BAN を解除",
+        "zh": "群管理员用：回复一条消息、写 @用户名或 Telegram 编号来解除本群记录中的封禁或禁言"
       }
     }
   ],
