@@ -5,6 +5,7 @@ case ${1:-} in
     --publish|--preview|--catalog) mode=$1 ;;
     *) echo '用法：release.sh --preview | --catalog | --publish' >&2; exit 2 ;;
 esac
+script_dir=$(cd "$(dirname "$0")" && pwd)
 repo=VOD-Studio/MofuBot-Plugins
 base=https://github.com/$repo
 mkdir -p dist/pages
@@ -36,8 +37,8 @@ reconcile() {
         [[ -n $sum ]] || { echo "缺少 $tag 的发布包" >&2; exit 1; }
         if [[ $mode == --catalog ]]; then return; fi
         release=$(gh api -X POST "repos/$repo/releases" -F draft=true -f tag_name="$tag" \
-            -f target_commitish="$GITHUB_SHA" -f name="$(jq -r '.name + " " + .version' "$manifest")" \
-            -f body="$(jq -r --arg v "$version" '.[$v] | .zh, "", .en' "$notes")")
+            -f target_commitish="$GITHUB_SHA" -f name="$(jq -r '(.locales.zh.name // .name) + " " + .version' "$manifest")" \
+            -f body="$(bash "$script_dir/release-notes.sh" "$id" "$version" "$notes" "$work/releases.json" "$sum" "$repo")")
     fi
     draft=$(jq -er '.id' <<< "$release")
     target=$(jq -er .target_commitish <<< "$release")
