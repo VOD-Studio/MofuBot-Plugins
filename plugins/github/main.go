@@ -72,6 +72,12 @@ func newPlugin(desk *issue.Desk, track *follow.Follow, shelf *docs.Library) *plu
 				Locales: map[string]string{"zh": "从仓库的说明、文档、Wiki 和发布说明里找答案，并注明出处", "ja": "リポジトリの README、文書、Wiki、リリースノートから出典付きで答えます"},
 			},
 			Run: shelf.Command,
+		}, {
+			CommandInfo: plugin.CommandInfo{
+				Name: "download", Description: "Get the latest stable and pre-release download links from GitHub Releases",
+				Locales: map[string]string{"zh": "查看最新正式版和测试版安装包下载，可加 stable 或 beta", "ja": "GitHub Releases から最新の正式版・テスト版のダウンロードリンクを取得します"},
+			},
+			Run: news.DownloadCommand,
 		}},
 		Tools: append(track.Tools(), shelf.Tool()),
 		Message: func(ctx context.Context, p plugin.MessageParams) (plugin.MessageResult, error) {

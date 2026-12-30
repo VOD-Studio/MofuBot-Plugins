@@ -1,19 +1,19 @@
 {
 	"id": "github",
 	"name": "GitHub",
-	"version": "1.4.0",
+	"version": "1.5.0",
 	"min_mofubot": "0.2.35",
 	"channels": ["telegram"],
 	"requires": ["storage/1", "ui.tree/1", "chat/1"],
-	"description": "Turn what people report in a chat into GitHub issues, with the repository's templates, pictures and videos, search and follow them, get repository news in the chat, and answer questions from the docs with sources. Masks private details and posts only after an admin confirms.",
+	"description": "Turn what people report in a chat into GitHub issues, with the repository's templates, pictures and videos, search and follow them, fetch the latest release downloads, get repository news in the chat, and answer questions from the docs with sources. Masks private details and posts only after an admin confirms.",
 	"locales": {
 		"zh": {
 			"name": "GitHub",
-			"description": "把群里的反馈整理成 GitHub issue，在群里查看、回复，有进展时告诉反馈的人，还能通知新版本、新 issue、新 PR 和检查失败，并从文档里找答案。套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
+			"description": "把群里的反馈整理成 GitHub issue，在群里查看、回复，有进展时告诉反馈的人，支持一键获取最新正式版和测试版下载、通知新版本/新 issue/新 PR/检查失败，并从文档里找答案。套用仓库的模板，带上图片和视频，遮住隐私，管理员确认后才提交。"
 		},
 		"ja": {
 			"name": "GitHub",
-			"description": "グループの報告を GitHub の issue にまとめ、検索や返信、進展やリリースなどの通知、文書からの回答もできます。テンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
+			"description": "グループの報告を GitHub の issue にまとめ、検索や返信、最新の正式版・テスト版のダウンロード取得、進展やリリースなどの通知、文書からの回答もできます。テンプレートに沿い、画像や動画も付け、個人情報を伏せ、管理者の確認後に送信します。"
 		}
 	},
 	"icon": "doc",

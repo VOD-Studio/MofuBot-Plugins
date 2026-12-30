@@ -40,25 +40,35 @@ func TestBindTopicAndSubscribe(t *testing.T) {
 	topic := plugin.RoomRef{SiteID: room.SiteID, RoomID: room.RoomID + "/43"}
 	b.group.extraRooms = []plugin.ChatRoom{{RoomRef: topic, Name: "更新", Platform: "Telegram"}}
 	b.hub.releases = []gh.Release{{Tag: "v1", Published: b.now.Add(-time.Hour), Body: "旧版说明"}}
-	if page := b.page("/settings"); !strings.Contains(page, "更新 · 话题 #43") {
+	settingsPage := b.page("/settings")
+	if !strings.Contains(settingsPage, "更新 · 话题 #43") {
 		t.Fatal("绑定页没有区分话题和群")
 	}
-	form := map[string]any{"repo": "o/app", "room": issue.Key(topic), "on": []any{issue.OnRelease}}
+	if strings.Contains(settingsPage, "正式版更新日志") {
+		t.Fatal("仓库和群页面不应重复展示自动通知选项")
+	}
+	if noticesPage := b.page("/notices"); !strings.Contains(noticesPage, "预览最新正式版") {
+		t.Fatal("通知页应包含版本预览按钮")
+	}
+	form := map[string]any{"repo": "o/app", "room": issue.Key(topic), "on": []any{issue.OnRelease}, "digest": "-1"}
 	out := b.act("notice-preview", map[string]any{"kind": issue.OnRelease}, form)
 	raw, err := json.Marshal(out.Ops)
 	if err != nil || !strings.Contains(string(raw), "旧版说明") || strings.Contains(string(raw), "notice-resend") {
-		t.Fatalf("绑定前应该能预览，但不能直接补发：%s，%v", raw, err)
+		t.Fatalf("订阅前应该能预览，但不能直接补发：%s，%v", raw, err)
 	}
 	s, err := b.desk.Settings(t.Context())
 	if err != nil || len(s.Notices) != 0 || len(s.Rooms[issue.Key(topic)]) != 0 || len(b.group.sent) != 0 {
 		t.Fatalf("预览不应保存或发送：%+v，%v", s, err)
 	}
-	if reply := b.act("bind", nil, form); !strings.HasPrefix(reply.To, "/notices/detail?") {
+	if reply := b.act("bind", nil, map[string]any{"repo": "o/app", "room": issue.Key(topic)}); reply.Toast == nil || reply.To != "" {
+		t.Fatalf("绑定群应留在设置页并提示成功：%+v", reply)
+	}
+	if reply := b.act("notice", map[string]any{"create": true}, form); !strings.HasPrefix(reply.To, "/notices/detail?") {
 		t.Fatalf("未打开刚刚保存的订阅：%+v", reply)
 	}
 	s, err = b.desk.Settings(t.Context())
 	if err != nil || len(s.Rooms[issue.Key(topic)]) != 1 || s.Rooms[issue.Key(topic)][0] != "o/app" || len(s.Notices) != 1 || s.Notices[0].Room != topic {
-		t.Fatalf("绑定与订阅必须同时落到话题：%+v，%v", s, err)
+		t.Fatalf("绑定与订阅必须分别落到话题：%+v，%v", s, err)
 	}
 	if sent := b.look(); len(sent) != 0 {
 		t.Fatalf("不应自动推送旧版本：%+v", sent)

@@ -117,7 +117,11 @@ func (b *Board) notices(ctx context.Context, l lang) (ui.Nodes, error) {
 	case len(rooms) == 0 || len(set.Repos) == 0:
 		return append(out, ui.Text{Tone: ui.Muted, Text: l.t("先接上仓库，并把机器人加进群。想发给自己，就先私聊机器人说句话。", "Connect a repository and add the bot to a chat first. To get notices yourself, send the bot a private message.", "先にリポジトリをつなぎ、ボットをグループに入れてください。自分に送るには、先にボットに個別メッセージを送ります。")}), nil
 	}
-	return append(out, ui.Heading{Level: 2, Text: l.t("新增订阅", "New subscription", "購読を追加")}, l.noticeForm(set.Repos, rooms, false, nil)), nil
+	return append(out,
+		ui.Heading{Level: 2, Text: l.t("新增订阅", "New subscription", "購読を追加")},
+		l.noticeForm(set.Repos, rooms, nil),
+		ui.Stack{ID: "release-preview", Children: ui.Nodes{}},
+	), nil
 }
 
 func (l lang) stopNotice(v issue.Notice) ui.MenuItem {
@@ -146,8 +150,7 @@ func repoOptions(repos []string) []ui.Option {
 	return options
 }
 
-// 绑定只追加勾选的类别。调整已有订阅时才显示原有各项，避免开通 /issue 时误关简报。
-func (l lang) eventFields(bind bool, on []string, digest int) ui.Nodes {
+func (l lang) eventFields(on []string, digest int) ui.Nodes {
 	options := make([]ui.Option, 0, len(kinds))
 	for _, k := range kinds {
 		options = append(options, ui.Option{Value: k, Label: l.event(k)})
@@ -155,10 +158,6 @@ func (l lang) eventFields(bind bool, on []string, digest int) ui.Nodes {
 	field := ui.Field{
 		Key: "on", Kind: "multi", Label: l.t("自动通知", "Automatic notices", "自動通知"), Options: options, Value: on,
 		Help: l.t("版本通知包含版本号、更新日志和下载页面。正式版与测试版分别订阅，草稿不推送。", "Each release includes the version, notes and download page. Stable and pre-releases are separate. Drafts are excluded.", "バージョン、更新内容、ダウンロードページを通知します。正式版とテスト版は個別に選択でき、下書きは通知しません。"),
-	}
-	if bind {
-		field.Note = l.t("不选只绑定 /issue。勾选会追加通知，已订阅的内容不变。", "Leave empty to link /issue only. Selections add to existing notices.", "未選択なら /issue のみ連携します。既存の購読はそのままに、選択した通知を追加します。")
-		return ui.Nodes{field}
 	}
 	hours := []ui.Option{{Value: "-1", Label: l.t("不发", "Off", "送らない")}}
 	for h := range 24 {
@@ -170,15 +169,7 @@ func (l lang) eventFields(bind bool, on []string, digest int) ui.Nodes {
 	}}
 }
 
-func (l lang) noticeForm(repos []string, rooms []plugin.ChatRoom, bind bool, draft map[string]any) ui.Form {
-	id, label := "notice", l.t("保存订阅", "Subscribe", "購読を保存")
-	target := l.t("群、话题或私聊", "Group, topic or private chat", "グループ・トピック・個別")
-	on := []string{issue.OnRelease}
-	if bind {
-		id, label = "bind", l.t("绑定并保存订阅", "Link and save", "連携して保存")
-		target = l.t("目标群或话题", "Group or topic", "グループまたはトピック")
-		on = nil
-	}
+func (l lang) roomOptions(rooms []plugin.ChatRoom) []ui.Option {
 	var places []ui.Option
 	names := make(map[string]int, len(rooms))
 	for _, r := range rooms {
@@ -191,27 +182,56 @@ func (l lang) noticeForm(repos []string, rooms []plugin.ChatRoom, bind bool, dra
 			places[i].Label += " · " + p.Value
 		}
 	}
+	return places
+}
+
+// bindForm 只负责把仓库绑定到群或话题，开通群内命令，不重复配置通知项。
+func (l lang) bindForm(repos []string, rooms []plugin.ChatRoom) ui.Form {
+	action := ui.Action{Do: "bind", Args: map[string]any{"create": true}}
+	fields := ui.Nodes{
+		ui.Grid{Min: "m", Columns: 2, Children: ui.Nodes{
+			ui.Field{Key: "repo", Kind: "select", Label: l.t("仓库", "Repository", "リポジトリ"), Options: repoOptions(repos), Value: repos[0], Required: true},
+			ui.Field{
+				Key: "room", Kind: "select", Label: l.t("目标群或话题", "Group or topic", "グループまたはトピック"), Options: l.roomOptions(rooms), Required: true,
+				Note: l.t("没看到话题？先在目标话题里给机器人发一条消息。", "Missing topic? Message the bot in that topic first.", "トピックがない場合は、その中でボットにメッセージを送ってください。"),
+			},
+		}},
+		ui.Text{Style: "note", Text: l.t(
+			"绑定后即可在该群使用 /issue、/issues、/docs 和 /download。自动推送更新日志请到「通知」设置。",
+			"Linking enables /issue, /issues, /docs and /download in this chat. Configure automatic push notifications in Notices.",
+			"連携するとこのグループで /issue・/issues・/docs・/download が使えます。自動通知は「通知」で設定してください。",
+		)},
+	}
+	return ui.Form{ID: "bind", Children: fields, Label: l.t("绑定群", "Link chat", "グループを連携"), Submit: &action}
+}
+
+func (l lang) noticeForm(repos []string, rooms []plugin.ChatRoom, draft map[string]any) ui.Form {
 	repo, _ := draft["repo"].(string)
 	if repo == "" {
 		repo = repos[0]
 	}
 	room, _ := draft["room"].(string)
+	on := []string{issue.OnRelease}
+	digest := -1
 	if draft != nil {
 		on = many(draft["on"])
+		if text, _ := draft["digest"].(string); text != "" {
+			if h, err := strconv.Atoi(text); err == nil && h >= 0 && h < 24 {
+				digest = h
+			}
+		}
 	}
-	action := ui.Action{Do: id, Args: map[string]any{"create": true}}
+	action := ui.Action{Do: "notice", Args: map[string]any{"create": true}}
 	fields := ui.Nodes{ui.Grid{Min: "m", Columns: 2, Children: ui.Nodes{
 		ui.Field{Key: "repo", Kind: "select", Label: l.t("仓库", "Repository", "リポジトリ"), Options: repoOptions(repos), Value: repo, Required: true},
 		ui.Field{
-			Key: "room", Kind: "select", Label: target, Options: places, Value: room, Required: !bind,
+			Key: "room", Kind: "select", Label: l.t("群、话题或私聊", "Group, topic or private chat", "グループ・トピック・個別"), Options: l.roomOptions(rooms), Value: room, Required: true,
 			Note: l.t("没看到话题？先在目标话题里给机器人发一条消息。", "Missing topic? Message the bot in that topic first.", "トピックがない場合は、その中でボットにメッセージを送ってください。"),
 		},
 	}}}
-	fields = append(fields, l.eventFields(bind, on, -1)...)
-	if bind {
-		fields = append(fields, l.previewButtons("bind", ""))
-	}
-	return ui.Form{ID: id, Children: fields, Label: label, Submit: &action}
+	fields = append(fields, l.eventFields(on, digest)...)
+	fields = append(fields, l.previewButtons("notice", ""))
+	return ui.Form{ID: "notice", Children: fields, Label: l.t("保存订阅", "Subscribe", "購読を保存"), Submit: &action}
 }
 
 func (b *Board) actNotice(ctx context.Context, l lang, r plugin.UIRequest) (ui.Reply, bool, error) {
@@ -259,21 +279,21 @@ func (b *Board) saveNotice(ctx context.Context, l lang, r plugin.UIRequest, key,
 		wanted, repo = issue.Key(v.Room), v.Repo
 	}
 	hour := -1
+	var on []string
 	if !bind {
 		text, _ := r.Form["digest"].(string)
 		if h, err := strconv.Atoi(text); err == nil && h >= 0 && h < 24 {
 			hour = h
 		}
-	}
-	chosen := many(r.Form["on"])
-	var on []string
-	for _, k := range kinds {
-		if slices.Contains(chosen, k) {
-			on = append(on, k)
+		chosen := many(r.Form["on"])
+		for _, k := range kinds {
+			if slices.Contains(chosen, k) {
+				on = append(on, k)
+			}
 		}
-	}
-	if !bind && len(on) == 0 && hour < 0 {
-		return ui.Reply{Errors: map[string]string{"on": l.t("至少选一样，或者选个发简报的时间", "Choose at least one, or a time for the digest", "一つ以上選ぶか、まとめの時刻を選んでください")}}, nil
+		if len(on) == 0 && hour < 0 {
+			return ui.Reply{Errors: map[string]string{"on": l.t("至少选一样，或者选个发简报的时间", "Choose at least one, or a time for the digest", "一つ以上選ぶか、まとめの時刻を選んでください")}}, nil
+		}
 	}
 	rooms, err := b.destinations(ctx, bind)
 	if err != nil {
@@ -313,8 +333,8 @@ func (b *Board) saveNotice(ctx context.Context, l lang, r plugin.UIRequest, key,
 		return l.noticeError(err), nil
 	}
 	out := ui.Reply{Toast: &ui.Toast{Text: l.t("保存了", "Saved", "保存しました"), Tone: ui.Mint}, Reload: true}
-	if bind && len(on) == 0 {
-		out.Toast.Text = l.t("已绑定，通知没有变化", "Linked. Notices unchanged.", "連携しました。通知は変更していません。")
+	if bind {
+		out.Toast.Text = l.t("已绑定群", "Chat linked", "グループを連携しました")
 		return out, nil
 	}
 	if key == "" {

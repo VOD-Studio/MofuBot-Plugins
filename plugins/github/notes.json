@@ -1,4 +1,15 @@
 {
+	"1.5.0": {
+		"min_mofubot": "0.2.35",
+		"en": "Added /download to fetch the latest stable and pre-release packages from GitHub Releases automatically, and separated chat linking from notice subscriptions in the admin UI.",
+		"zh": "新增 /download 实时获取最新正式版与测试版安装包下载按钮；并精简后台页面，去除「仓库和群」与「通知」的重复配置表单。",
+		"ja": "GitHub Releases から最新の正式版・テスト版のダウンロードボタンを自動取得する /download を追加し、管理画面の「リポジトリとグループ」と「通知」の重複フォームを整理しました。",
+		"details": [
+			"在已绑定仓库的群里发送 `/download` 自动查询最新正式版与测试版，支持 `/download stable` 或 `/download beta` 按渠道筛选，发新版无需手动维护链接。",
+			"自动识别 `.hap`、`.apk`、`.app`、`.zip` 等已上传安装包生成底部下载按钮，并精简重复的仓库名和版本号前缀，避免在 Telegram 中被截断。",
+			"理顺后台页面职责：「仓库和群」只负责管理仓库、绑定群内命令和 `/issue` 权限；「通知」统一管理自动推送、每日简报、版本预览与手动补发。"
+		]
+	},
 	"1.4.0": {
 		"min_mofubot": "0.2.35",
 		"en": "Subscribe while linking a repository to a Telegram group or topic. Preview release notes, send a test, resend the latest stable or pre-release, and check delivery history.",
