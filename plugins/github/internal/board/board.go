@@ -716,8 +716,8 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 	case len(rooms) == 0:
 		fields = append(fields, ui.Text{Tone: ui.Muted, Text: l.t("机器人还没有加进任何群。先在“接入”里连上 Telegram，再把机器人拉进群。", "The bot isn't in any chat yet. Connect Telegram, then add the bot to a group.", "ボットはまだどのグループにもいません。Telegram をつないで、ボットをグループに入れてください。")})
 	case len(set.Repos) > 0:
-		out = append(out, ui.Heading{Level: 2, Text: l.t("绑定群和通知", "Link a chat and choose notices", "グループの連携と通知")},
-			l.noticeForm(set.Repos, rooms, true, nil), ui.Stack{ID: "release-preview", Children: ui.Nodes{}})
+		out = append(out, ui.Heading{Level: 2, Text: l.t("绑定群", "Link a chat", "グループを連携")},
+			l.bindForm(set.Repos, rooms))
 		options := repoOptions(set.Repos)
 		for _, room := range rooms {
 			key := issue.Key(room.RoomRef)
@@ -728,8 +728,7 @@ func (b *Board) settings(ctx context.Context, l lang) (ui.Nodes, error) {
 		}
 		if len(fields) > 0 {
 			out = append(out, ui.Heading{Level: 2, Text: l.t("已绑定的群", "Linked chats", "連携済みのグループ")},
-				ui.Text{Style: "note", Text: l.t("第一个仓库是 /issue 的默认仓库。取消勾选可解除绑定，不会停止通知。", "The first repository is the default for /issue. Deselecting it unlinks the chat without stopping notices.", "最初のリポジトリが /issue の既定です。選択を外すと連携を解除します。通知は停止しません。")},
-				ui.Button{ID: "subscriptions", Look: "quiet", Label: l.t("管理通知", "Manage notices", "通知を管理"), Action: ui.Action{To: "/notices"}})
+				ui.Text{Style: "note", Text: l.t("第一个仓库是群内命令的默认仓库。取消勾选可解除绑定，不会停止「通知」里的自动推送。", "The first repository is the default for chat commands. Deselecting it unlinks the chat without stopping automatic notices.", "最初のリポジトリがグループコマンドの既定です。選択を外すと連携を解除しますが、「通知」の自動配信は停止しません。")})
 		}
 	}
 	fields = append(fields, ui.Heading{Level: 2, Text: l.t("反馈设置", "Issue settings", "フィードバック設定")})

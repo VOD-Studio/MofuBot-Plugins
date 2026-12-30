@@ -88,6 +88,14 @@
         "ja": "リポジトリの README、文書、Wiki、リリースノートから出典付きで答えます",
         "zh": "从仓库的说明、文档、Wiki 和发布说明里找答案，并注明出处"
       }
+    },
+    {
+      "name": "download",
+      "description": "Get the latest stable and pre-release download links from GitHub Releases",
+      "locales": {
+        "ja": "GitHub Releases から最新の正式版・テスト版のダウンロードリンクを取得します",
+        "zh": "查看最新正式版和测试版安装包下载，可加 stable 或 beta"
+      }
     }
   ],
   "hooks": [

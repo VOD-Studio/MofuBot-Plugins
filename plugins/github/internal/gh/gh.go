@@ -392,15 +392,23 @@ func (c *Client) SetState(ctx context.Context, repo string, number int, state, r
 	return v, c.do(ctx, http.MethodPatch, fmt.Sprintf("%s/repos/%s/issues/%d", c.API, repo, number), raw, "application/json", &v)
 }
 
+// ReleaseAsset 是发布版本附带的一个可下载文件。
+type ReleaseAsset struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	URL   string `json:"browser_download_url"`
+}
+
 // Release 是一个发布的版本。
 type Release struct {
-	Tag        string    `json:"tag_name"`
-	Name       string    `json:"name"`
-	Body       string    `json:"body"`
-	URL        string    `json:"html_url"`
-	Draft      bool      `json:"draft"`
-	Prerelease bool      `json:"prerelease"`
-	Published  time.Time `json:"published_at"`
+	Tag        string         `json:"tag_name"`
+	Name       string         `json:"name"`
+	Body       string         `json:"body"`
+	URL        string         `json:"html_url"`
+	Draft      bool           `json:"draft"`
+	Prerelease bool           `json:"prerelease"`
+	Published  time.Time      `json:"published_at"`
+	Assets     []ReleaseAsset `json:"assets"`
 }
 
 var fourPartVersion = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+){3}$`)

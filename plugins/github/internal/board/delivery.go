@@ -39,7 +39,7 @@ func (b *Board) noticeDetail(ctx context.Context, l lang, key string) (ui.Nodes,
 		ui.Text{Text: l.events(v)},
 		ui.Dialog{ID: "edit-notice", Title: edit, Width: "m", Children: ui.Nodes{
 			ui.Text{Text: title},
-			ui.Form{ID: "edit-" + stamp, Children: l.eventFields(false, v.On, v.Digest), Submit: &ui.Action{Do: "notice", Args: args}, Label: l.t("保存订阅", "Save", "保存")},
+			ui.Form{ID: "edit-" + stamp, Children: l.eventFields(v.On, v.Digest), Submit: &ui.Action{Do: "notice", Args: args}, Label: l.t("保存订阅", "Save", "保存")},
 			ui.Button{ID: "stop-notice", Look: "danger", Label: stop.Label, Action: stop.Action},
 		}},
 	}
@@ -101,7 +101,7 @@ func (b *Board) deliver(ctx context.Context, l lang, r plugin.UIRequest, key str
 	stamp, _ := r.Args["stamp"].(string)
 	v, found := subscription.Find(set, key)
 	if r.Action == "notice-preview" && key == "" {
-		return b.bindingPreview(ctx, l, r.Form, set.Repos, kind)
+		return b.draftPreview(ctx, l, r.Form, set.Repos, kind)
 	}
 	if !found || r.Action != "notice-preview" && stamp != subscription.Stamp(v) {
 		return l.noticeError(notice.ErrChanged)
@@ -137,16 +137,16 @@ func replacePreview(preview ui.Stack) ui.Op {
 }
 
 // 带表单的操作成功后，宿主会清掉草稿。连同预览一起交还尚未保存的选择。
-func (b *Board) bindingPreview(ctx context.Context, l lang, draft map[string]any, repos []string, kind string) ui.Reply {
+func (b *Board) draftPreview(ctx context.Context, l lang, draft map[string]any, repos []string, kind string) ui.Reply {
 	repo, _ := draft["repo"].(string)
 	if !slices.Contains(repos, repo) {
 		return ui.Reply{Errors: map[string]string{"repo": l.gone()}}
 	}
-	rooms, err := b.destinations(ctx, true)
+	rooms, err := b.destinations(ctx, false)
 	if err != nil {
 		return ui.Reply{Errors: map[string]string{"room": l.failure(notice.Failure(err))}}
 	}
-	out := ui.Reply{Ops: []ui.Op{{Op: ui.Replace, ID: "bind", Nodes: ui.Nodes{l.noticeForm(repos, rooms, true, draft)}}}}
+	out := ui.Reply{Ops: []ui.Op{{Op: ui.Replace, ID: "notice", Nodes: ui.Nodes{l.noticeForm(repos, rooms, draft)}}}}
 	p, err := b.Notice.Preview(ctx, repo, kind)
 	if err != nil {
 		out.Toast = l.noticeError(err).Toast
